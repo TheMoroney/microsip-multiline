@@ -1,0 +1,125 @@
+name: Publish MicroSIP Windows packages
+
+on:
+  push:
+    branches: [multiline-prototype]
+    paths:
+      - '.github/workflows/publish-packages.yml'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PACKAGE_OWNER: ${{ github.repository_owner }}
+      RELEASE_TAG: v3.23.7-multiline.1
+      PACKAGE_VERSION: 3.23.7-preview.1
+    steps:
+      - name: Retrieve and verify the two existing release executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $visibility = gh repo view $env:GH_REPO --json visibility --jq .visibility
+          if ($LASTEXITCODE -ne 0 -or $visibility -ne 'PRIVATE') { throw 'Private repository could not be verified.' }
+          gh release download $env:RELEASE_TAG --repo $env:GH_REPO --dir release
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the verified release assets.' }
+          $downloads = @{
+            'MicroSIP-MultiLine-Setup.exe' = 'SHA256SUMS.txt'
+            'MicroSIP-MultiLine.exe' = 'SHA256SUMS-Portable.txt'
+          }
+          foreach ($file in $downloads.Keys) {
+            $hashFile = Join-Path release $downloads[$file]
+            $manifest = (Get-Content -LiteralPath $hashFile -Raw).Trim()
+            if ($manifest -notmatch ('^([0-9a-f]{64})\s+' + [regex]::Escape($file) + '$')) {
+              throw "Missing checksum for $file."
+            }
+            if ((Get-FileHash (Join-Path release $file) -Algorithm SHA256).Hash -ne $Matches[1]) {
+              throw "Checksum mismatch for $file."
+            }
+          }
+      - name: Package the installer and portable app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $variants = @(
+            @{ Name = 'Installer'; File = 'MicroSIP-MultiLine-Setup.exe'; Description = 'Unsigned per-user Windows setup executable for MicroSIP Multi-Line.' }
+            @{ Name = 'Portable'; File = 'MicroSIP-MultiLine.exe'; Description = 'Unsigned portable Windows executable for MicroSIP Multi-Line.' }
+          )
+          foreach ($variant in $variants) {
+            $id = "MicroSIP.MultiLine.$($variant.Name)"
+            $spec = Join-Path release "$id.nuspec"
+            @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+            <metadata>
+              <id>$id</id>
+              <version>$env:PACKAGE_VERSION</version>
+              <title>MicroSIP Multi-Line $($variant.Name)</title>
+              <authors>MicroSIP Multi-Line contributors</authors>
+              <description>$($variant.Description)</description>
+              <projectUrl>https://github.com/$env:GH_REPO/releases/tag/$env:RELEASE_TAG</projectUrl>
+              <repository type="git" url="https://github.com/$env:GH_REPO" />
+              <tags>microsip sip windows</tags>
+            </metadata>
+            <files>
+              <file src="$($variant.File)" target="tools" />
+            </files>
+          </package>
+          "@ | Set-Content -LiteralPath $spec -Encoding utf8
+            nuget pack $spec -OutputDirectory packages -NoPackageAnalysis -NonInteractive
+            if ($LASTEXITCODE -ne 0) { throw "Packaging failed for $id." }
+
+            $packagePath = (Resolve-Path -LiteralPath "packages/$id.$env:PACKAGE_VERSION.nupkg").Path
+            $archive = [IO.Compression.ZipFile]::OpenRead($packagePath)
+            try {
+              $entries = @($archive.Entries | Where-Object FullName -Like 'tools/*')
+              if ($entries.Count -ne 1 -or $entries[0].FullName -cne "tools/$($variant.File)") {
+                throw "Unexpected package contents for $id."
+              }
+              $stream = $entries[0].Open()
+              try {
+                $expected = (Get-FileHash "release/$($variant.File)" -Algorithm SHA256).Hash
+                if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $expected) {
+                  throw "Packaged executable differs from the release executable for $id."
+                }
+              } finally {
+                $stream.Dispose()
+              }
+            } finally {
+              $archive.Dispose()
+            }
+          }
+      - name: Publish the two packages to the private GitHub feed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $feed = "https://nuget.pkg.github.com/$env:PACKAGE_OWNER/index.json"
+          foreach ($role in 'Installer', 'Portable') {
+            $filename = "packages/MicroSIP.MultiLine.$role.$env:PACKAGE_VERSION.nupkg"
+            dotnet nuget push $filename --source $feed --api-key $env:GH_TOKEN --skip-duplicate
+            if ($LASTEXITCODE -ne 0) { throw "Could not publish the $role package." }
+          }
+      - name: Verify publishing, private visibility and repository link
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($role in 'Installer', 'Portable') {
+            $name = "MicroSIP.MultiLine.$role"
+            $route = "/users/$env:PACKAGE_OWNER/packages/nuget/$name"
+            $metadata = gh api $route
+            if ($LASTEXITCODE -ne 0) { throw "Could not verify package metadata for $name." }
+            $package = $metadata | ConvertFrom-Json
+            if ($package.visibility -ne 'private' -or $package.repository.full_name -ne $env:GH_REPO) {
+              throw "Unexpected visibility or repository link for $name."
+            }
+            $versions = gh api "$route/versions" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $env:PACKAGE_VERSION -notin $versions.name) {
+              throw "Could not verify package version for $name."
+            }
+            Write-Output "$($package.name) $env:PACKAGE_VERSION (private): $($package.html_url)"
