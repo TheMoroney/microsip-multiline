@@ -5,3 +5,15 @@ Private development repository for a Windows version of MicroSIP with multiple a
 The Windows workflow downloads the [official MicroSIP 3.23.7 source archive](https://www.microsip.org/source) and checks its SHA-256 against the original archive supplied for the project. It uses a pinned PJSIP revision and pinned vcpkg dependency recipes. Successful builds attach a Windows executable and checksum to the workflow run. No SIP credentials or local MicroSIP settings belong in this repository or its build artifacts.
 
 MicroSIP source is distributed under the GNU GPL. See the upstream source for copyright and license notices.
+
+## Multi-line review
+
+The previous chat described an experimental patch and source ZIP. Those files could not be recovered, so this repository starts with the publisher's 3.23.7 archive and the build recipe. The previous implementation could not be compared with this archive.
+
+The source review found three places that a multi-line change needs to address together.
+
+- Account switching and editing currently remove a registration. Selecting an outbound line must instead keep the other configured lines registered. Edits and deletions must update the affected registration, including when MicroSIP shifts saved account numbers after a deletion.
+- The SIP configuration accepts an account object, but still reads the selected account's username and password through global helpers. Each registration needs to use the identity and authentication settings from the account it is registering. Unremembered passwords must continue to follow MicroSIP's existing prompt behavior.
+- Registration notifications currently drive one status display. The app needs to distinguish the account that reported a status and the account that received a call. Outgoing calls must use the selected line.
+
+Acceptance testing requires two isolated test accounts: confirm simultaneous registration, inbound calls to each account, and outgoing calls from each selected account. Leave one call active while switching the outbound line. Also check a rejected registration, editing or removing a line, and restarting the app. Enter SIP credentials only in the application used for live testing.
