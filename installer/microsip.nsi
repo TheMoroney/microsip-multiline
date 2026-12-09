@@ -16,6 +16,7 @@ SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUninstDetails show
 VIProductVersion "3.23.7.0"
+VIAddVersionKey "LegalCopyright" "Copyright (C) 2011-2026 MicroSIP contributors"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
