@@ -1,0 +1,59 @@
+name: Package and verify Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [multiline-prototype]
+    paths:
+      - 'installer/**'
+      - '.github/workflows/installer.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package-windows:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve the verified portable build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: MicroSIP-MultiLine
+          run-id: 48424424104
+          github-token: ${{ github.token }}
+          path: portable
+      - name: Verify and package the tested executable
+        shell: pwsh
+        run: |
+          $payload = 'portable/MicroSIP-MultiLine.exe'
+          $checksum = (Get-Content 'portable/SHA256SUMS.txt' -Raw).Trim()
+          if ($checksum -notmatch '^([0-9a-f]{64})\s+MicroSIP-MultiLine\.exe$') {
+            throw 'Missing or malformed portable SHA-256 checksum.'
+          }
+          $expected = $Matches[1]
+          if ((Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Portable executable checksum mismatch.'
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'NSIS\makensis.exe'
+          if (!(Test-Path -LiteralPath $compiler)) { throw 'NSIS compiler is missing on the Windows runner.' }
+          & $compiler /V3 /WX installer/microsip.nsi
+          if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE." }
+          $setup = 'dist/MicroSIP-MultiLine-Setup.exe'
+          $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  MicroSIP-MultiLine-Setup.exe" | Set-Content 'dist/SHA256SUMS.txt' -Encoding ascii
+      - name: Verify installation, launch, reinstall and uninstall
+        shell: pwsh
+        run: ./installer/test-installer.ps1 -SetupPath dist/MicroSIP-MultiLine-Setup.exe -PayloadPath portable/MicroSIP-MultiLine.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MicroSIP-MultiLine-Windows-Installer
+          if-no-files-found: error
+          path: |
+            dist/MicroSIP-MultiLine-Setup.exe
+            dist/SHA256SUMS.txt

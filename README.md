@@ -1,10 +1,24 @@
 # MicroSIP Multi-Line
 
-Private development repository for a Windows version of MicroSIP with multiple active SIP accounts. The initial Windows workflow establishes a voice-only MicroSIP 3.23.7 baseline. A baseline build does not provide simultaneous account registrations.
+Private development repository for a Windows version of MicroSIP with multiple active SIP accounts. The prototype branch builds a new voice-only version from MicroSIP 3.23.7. The account menu selects the outbound line and shows registration status. The prototype uses its own portable configuration and disables the stock updater. Add accounts manually in the app. Background registration uses saved credentials, or a line previously activated in the same session. A local registrar test exercises simultaneous registration and outbound line selection without SIP credentials.
 
 The Windows workflow downloads the [official MicroSIP 3.23.7 source archive](https://www.microsip.org/source) and checks its SHA-256 against the original archive supplied for the project. It uses a pinned PJSIP revision and pinned vcpkg dependency recipes. Successful builds attach a Windows executable and checksum to the workflow run. No SIP credentials or local MicroSIP settings belong in this repository or its build artifacts.
 
 MicroSIP source is distributed under the GNU GPL. See the upstream source for copyright and license notices.
+
+## Windows installer
+
+[Download and run MicroSIP-MultiLine-Setup.exe](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine-Setup.exe) from the [private release](https://github.com/TheMoroney/microsip-multiline/releases/tag/v3.23.7-multiline.1). Setup installs for the current Windows user, creates a Start menu shortcut, and adds an Installed Apps entry. The installer is unsigned. It contains the exact executable from multi-line build #5.
+
+To bring over your portable configuration, use **Export/Import → Export Configuration** in the portable copy, close it, then use **Export/Import → Import Configuration** in the installed copy. Keep any exported configuration local.
+
+[Installer verification #2](https://github.com/TheMoroney/microsip-multiline/actions/runs/48429800622) checked installation, app launch, shortcut and Installed Apps registration, reinstall, and uninstall with settings preserved. The packaging workflow uses the prior verified portable artifact as its input.
+
+## Verified multi-line prototype
+
+[Windows build and loopback test #5](https://github.com/TheMoroney/microsip-multiline/actions/runs/48424424104) passed. The test registered two local SIP identities, placed an outgoing call using each selected identity, and observed no unregister request during selection. The runner used a software audio device. Incoming calls, audio, and authentication against a live provider still need testing.
+
+[Download the Windows test ZIP](https://github.com/TheMoroney/microsip-multiline/actions/runs/48424424104/artifacts/16345351540). Extract it to its own folder and open the unsigned voice-only `MicroSIP-MultiLine.exe`. Use the main menu to add and select lines. The app uses its own portable settings. No SIP credentials are included.
 
 ## Verified Windows build
 

@@ -1,7 +1,8 @@
 # Build the voice-only MicroSIP 3.23.7 baseline on Visual Studio 2022.
 param(
     [string]$BuildRoot = (Join-Path ([IO.Path]::GetTempPath()) 'microsip-build'),
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\out')
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\out'),
+    [switch]$MultiLine
 )
 $ErrorActionPreference = 'Stop'
 
@@ -52,13 +53,30 @@ Get-PinnedGitSource 'https://github.com/pjsip/pjproject.git' '90430876c76170353b
 $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
 if (!(Test-Path -LiteralPath $sevenZip)) { throw '7-Zip is required to extract the MicroSIP source.' }
 Invoke-Checked $sevenZip @('x', '-y', "-o$pj", $archive)
+$artifactName = 'MicroSIP-3.23.7-voice-baseline'
+if ($MultiLine) {
+    $patch = (Resolve-Path (Join-Path $PSScriptRoot '..\patches\multiline.patch')).Path
+    Invoke-Checked git @('-C', $pj, 'apply', '--ignore-space-change', '--directory=MicroSIP-3.23.7-src', '--check', $patch)
+    Invoke-Checked git @('-C', $pj, 'apply', '--ignore-space-change', '--directory=MicroSIP-3.23.7-src', $patch)
+    $artifactName = 'MicroSIP-MultiLine'
+}
 Get-PinnedGitSource 'https://github.com/microsoft/vcpkg.git' '2750401336fb7c95f6619657a46a7e798661341c' $vcpkg
 
 Write-Host 'Building static codec, TLS and database dependencies'
+
+$triplets = Join-Path $BuildRoot 'triplets'
+New-Item -ItemType Directory -Force -Path $triplets | Out-Null
+@'
+set(VCPKG_TARGET_ARCHITECTURE x86)
+set(VCPKG_CRT_LINKAGE static)
+set(VCPKG_LIBRARY_LINKAGE static)
+set(VCPKG_BUILD_TYPE release)
+'@ | Set-Content -LiteralPath "$triplets\x86-windows-static.cmake" -Encoding ascii
+
 if (!(Test-Path -LiteralPath "$vcpkg\vcpkg.exe")) {
     Invoke-Checked "$vcpkg\bootstrap-vcpkg.bat" @('-disableMetrics')
 }
-Invoke-Checked "$vcpkg\vcpkg.exe" @('install', 'opus:x86-windows-static', 'openssl:x86-windows-static', 'sqlitecpp:x86-windows-static', '--disable-metrics')
+Invoke-Checked "$vcpkg\vcpkg.exe" @('install', 'opus:x86-windows-static', 'openssl:x86-windows-static', 'sqlitecpp:x86-windows-static', "--overlay-triplets=$triplets", '--disable-metrics')
 
 Write-Host 'Building PJSIP'
 @'
@@ -96,7 +114,7 @@ $buildOptions = @('/m:4', '/p:Platform=Win32', '/p:PlatformToolset=v143', '/p:Bu
     "/p:PlatformVersion=$($sdk.Name)", "/p:WindowsTargetPlatformVersion=$($sdk.Name)", '/v:minimal', '/nologo')
 Invoke-Checked $msbuild (@($aggregateFile, '/p:Configuration=Release-Static', "/p:ForceImportBeforeCppTargets=$props", "/p:DependencyDir=$dependencies") + $buildOptions)
 
-Write-Host 'Building the MicroSIP voice baseline'
+Write-Host "Building $artifactName"
 $const = Join-Path $source 'const.h'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $constantText = [IO.File]::ReadAllText($const, $utf8)
@@ -116,7 +134,7 @@ $project.Save($projectFile)
 Invoke-Checked $msbuild (@($projectFile, '/p:Configuration=Release', "/p:OutDir=$OutputDirectory\") + $buildOptions)
 $exe = Join-Path $OutputDirectory 'microsip.exe'
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Application build did not produce $exe." }
-Rename-Item -LiteralPath $exe -NewName 'MicroSIP-3.23.7-voice-baseline.exe' -Force
-$artifact = Join-Path $OutputDirectory 'MicroSIP-3.23.7-voice-baseline.exe'
+Rename-Item -LiteralPath $exe -NewName "$artifactName.exe" -Force
+$artifact = Join-Path $OutputDirectory "$artifactName.exe"
 $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $(Split-Path -Leaf $artifact)" | Set-Content -LiteralPath (Join-Path $OutputDirectory 'SHA256SUMS.txt') -Encoding ascii
