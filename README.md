@@ -6,6 +6,12 @@ The Windows workflow downloads the [official MicroSIP 3.23.7 source archive](htt
 
 MicroSIP source is distributed under the GNU GPL. See the upstream source for copyright and license notices.
 
+## Verified multi-line prototype
+
+[Windows build and loopback test #5](https://github.com/TheMoroney/microsip-multiline/actions/runs/48424424104) passed. The test registered two local SIP identities, placed an outgoing call using each selected identity, and observed no unregister request during selection. The runner used a software audio device. Incoming calls, audio, and authentication against a live provider still need testing.
+
+[Download the Windows test ZIP](https://github.com/TheMoroney/microsip-multiline/actions/runs/48424424104/artifacts/16345351540). Extract it to its own folder and open the unsigned voice-only `MicroSIP-MultiLine.exe`. Use the main menu to add and select lines. The app uses its own portable settings. No SIP credentials are included.
+
 ## Verified Windows build
 
 [GitHub Actions run #2](https://github.com/TheMoroney/microsip-multiline/actions/runs/48415992669) completed successfully on December 9, 2026. Its [build artifact](https://github.com/TheMoroney/microsip-multiline/actions/runs/48415992669/artifacts/16341113355) contains the voice-only Win32 baseline executable and its SHA-256 checksum. The first run stopped during source extraction. Switching to the runner's 7-Zip resolved that failure.
