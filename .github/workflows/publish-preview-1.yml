@@ -25,8 +25,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$(gh repo view --json visibility --jq .visibility)" == PRIVATE ]]
-          actual=$(gh run view "$INSTALLER_RUN" --json conclusion,headSha --jq '.conclusion + " " + .headSha')
+          [[ "$(gh repo view "$GH_REPO" --json visibility --jq .visibility)" == PRIVATE ]]
+          actual=$(gh run view "$INSTALLER_RUN" --repo "$GH_REPO" --json conclusion,headSha --jq '.conclusion + " " + .headSha')
           [[ "$actual" == "success $INSTALLER_COMMIT" ]]
       - name: Download the verified installer
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           cd installer
-          sha256sum --strict --check SHA256SUMS.txt
+          tr -d '\r' < SHA256SUMS.txt | sha256sum --strict --check -
           cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
           Download and run **MicroSIP-MultiLine-Setup.exe**. It installs for your Windows user and adds a Start menu shortcut. This installer is unsigned.
 
@@ -50,8 +50,8 @@ jobs:
 
           [Source and build instructions](https://github.com/TheMoroney/microsip-multiline/tree/5ed49f87e7d56360be66e8d3ef4c503d9640705c) · [Installer verification](https://github.com/TheMoroney/microsip-multiline/actions/runs/48429800622)
           NOTES
-          if ! gh release view "$RELEASE_TAG" --json tagName >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" MicroSIP-MultiLine-Setup.exe SHA256SUMS.txt \
+          if ! gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json tagName >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GH_REPO" MicroSIP-MultiLine-Setup.exe SHA256SUMS.txt \
               --target "$INSTALLER_COMMIT" --prerelease \
               --title 'MicroSIP Multi-Line 3.23.7 Preview 1' --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
