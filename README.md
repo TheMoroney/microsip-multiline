@@ -6,9 +6,12 @@ The Windows workflow downloads the [official MicroSIP 3.23.7 source archive](htt
 
 MicroSIP source is distributed under the GNU GPL. See the upstream source for copyright and license notices.
 
-## Windows installer
+## Windows downloads
 
-[Download and run MicroSIP-MultiLine-Setup.exe](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine-Setup.exe) from the [private release](https://github.com/TheMoroney/microsip-multiline/releases/tag/v3.23.7-multiline.1). Setup installs for the current Windows user, creates a Start menu shortcut, and adds an Installed Apps entry. The installer is unsigned. It contains the exact executable from multi-line build #5.
+- [Installer](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine-Setup.exe) adds a Start menu shortcut and an Installed Apps entry.
+- [Portable app](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine.exe) runs directly from a writable folder and keeps its settings there.
+
+Both downloads are on the [private Preview 1 release page](https://github.com/TheMoroney/microsip-multiline/releases/tag/v3.23.7-multiline.1).
 
 To bring over your portable configuration, use **Export/Import → Export Configuration** in the portable copy, close it, then use **Export/Import → Import Configuration** in the installed copy. Keep any exported configuration local.
 
