@@ -49,7 +49,9 @@ if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '3347FEDD5E8
     throw 'MicroSIP source SHA-256 does not match the reviewed archive.'
 }
 Get-PinnedGitSource 'https://github.com/pjsip/pjproject.git' '90430876c76170353b501b1e28e22a2038ec9159' $pj
-Invoke-Checked tar.exe @('-xf', $archive, '-C', $pj)
+$sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+if (!(Test-Path -LiteralPath $sevenZip)) { throw '7-Zip is required to extract the MicroSIP source.' }
+Invoke-Checked $sevenZip @('x', '-y', "-o$pj", $archive)
 Get-PinnedGitSource 'https://github.com/microsoft/vcpkg.git' '2750401336fb7c95f6619657a46a7e798661341c' $vcpkg
 
 Write-Host 'Building static codec, TLS and database dependencies'
