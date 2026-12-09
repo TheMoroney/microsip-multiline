@@ -8,7 +8,7 @@ MicroSIP source is distributed under the GNU GPL. See the upstream source for co
 
 ## Windows installer
 
-[Download the Windows installer ZIP](https://github.com/TheMoroney/microsip-multiline/actions/runs/48429800622/artifacts/16347157202), extract it, and run `MicroSIP-MultiLine-Setup.exe`. Setup installs for the current Windows user, creates a Start menu shortcut, and adds an Installed Apps entry. The installer is unsigned. It contains the exact executable from multi-line build #5.
+[Download and run MicroSIP-MultiLine-Setup.exe](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine-Setup.exe) from the [private release](https://github.com/TheMoroney/microsip-multiline/releases/tag/v3.23.7-multiline.1). Setup installs for the current Windows user, creates a Start menu shortcut, and adds an Installed Apps entry. The installer is unsigned. It contains the exact executable from multi-line build #5.
 
 To bring over your portable configuration, use **Export/Import → Export Configuration** in the portable copy, close it, then use **Export/Import → Import Configuration** in the installed copy. Keep any exported configuration local.
 
