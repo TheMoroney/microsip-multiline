@@ -1,0 +1,68 @@
+name: Publish MicroSIP Multi-Line Preview 1
+
+on:
+  push:
+    branches: [multiline-prototype]
+    paths:
+      - '.github/workflows/publish-preview-1.yml'
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      INSTALLER_RUN: '48429800622'
+      INSTALLER_COMMIT: '5ed49f87e7d56360be66e8d3ef4c503d9640705c'
+      RELEASE_TAG: v3.23.7-multiline.1
+    steps:
+      - name: Check repository visibility and installer provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh repo view --json visibility --jq .visibility)" == PRIVATE ]]
+          actual=$(gh run view "$INSTALLER_RUN" --json conclusion,headSha --jq '.conclusion + " " + .headSha')
+          [[ "$actual" == "success $INSTALLER_COMMIT" ]]
+      - name: Download the verified installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: MicroSIP-MultiLine-Windows-Installer
+          run-id: 48429800622
+          github-token: ${{ github.token }}
+          path: installer
+      - name: Publish and verify the private preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd installer
+          sha256sum --strict --check SHA256SUMS.txt
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          Download and run **MicroSIP-MultiLine-Setup.exe**. It installs for your Windows user and adds a Start menu shortcut. This installer is unsigned.
+
+          This preview packages the tested voice-only MicroSIP 3.23.7 Multi-Line executable. Windows tests verified two simultaneous registrations, outbound line selection, installation, launch, reinstall, and uninstall. Uninstall preserves the installed app's settings.
+
+          To move accounts from the portable copy, use **Export Configuration** there and **Import Configuration** in the installed app. Keep the exported file local.
+
+          [Source and build instructions](https://github.com/TheMoroney/microsip-multiline/tree/5ed49f87e7d56360be66e8d3ef4c503d9640705c) · [Installer verification](https://github.com/TheMoroney/microsip-multiline/actions/runs/48429800622)
+          NOTES
+          if ! gh release view "$RELEASE_TAG" --json tagName >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" MicroSIP-MultiLine-Setup.exe SHA256SUMS.txt \
+              --target "$INSTALLER_COMMIT" --prerelease \
+              --title 'MicroSIP Multi-Line 3.23.7 Preview 1' --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          jq -e --arg tag "$RELEASE_TAG" --arg ref "$INSTALLER_COMMIT" \
+            '.tag_name == $tag and .target_commitish == $ref and .prerelease and (.draft | not)' \
+            "$RUNNER_TEMP/release.json" >/dev/null
+          for asset in MicroSIP-MultiLine-Setup.exe SHA256SUMS.txt; do
+            digest="sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)"
+            jq -e --arg asset "$asset" --arg digest "$digest" \
+              'any(.assets[]; .name == $asset and .state == "uploaded" and .digest == $digest)' \
+              "$RUNNER_TEMP/release.json" >/dev/null
+          done
+          jq -r '.html_url, (.assets[].browser_download_url)' "$RUNNER_TEMP/release.json"
