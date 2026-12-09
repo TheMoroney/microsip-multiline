@@ -6,6 +6,10 @@ The Windows workflow downloads the [official MicroSIP 3.23.7 source archive](htt
 
 MicroSIP source is distributed under the GNU GPL. See the upstream source for copyright and license notices.
 
+## Verified Windows build
+
+[GitHub Actions run #2](https://github.com/TheMoroney/microsip-multiline/actions/runs/48415992669) completed successfully on December 9, 2026. Its [build artifact](https://github.com/TheMoroney/microsip-multiline/actions/runs/48415992669/artifacts/16341113355) contains the voice-only Win32 baseline executable and its SHA-256 checksum. The first run stopped during source extraction. Switching to the runner's 7-Zip resolved that failure.
+
 ## Multi-line review
 
 The previous chat described an experimental patch and source ZIP. Those files could not be recovered, so this repository starts with the publisher's 3.23.7 archive and the build recipe. The previous implementation could not be compared with this archive.
