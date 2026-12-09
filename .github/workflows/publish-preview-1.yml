@@ -19,15 +19,19 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       INSTALLER_RUN: '48429800622'
       INSTALLER_COMMIT: '5ed49f87e7d56360be66e8d3ef4c503d9640705c'
+      PORTABLE_RUN: '48424424104'
+      PORTABLE_COMMIT: '87b8747abcbf82b05de29695334fa7aedbe916a8'
       RELEASE_TAG: v3.23.7-multiline.1
     steps:
-      - name: Check repository visibility and installer provenance
+      - name: Check repository visibility and build provenance
         shell: bash
         run: |
           set -euo pipefail
           [[ "$(gh repo view "$GH_REPO" --json visibility --jq .visibility)" == PRIVATE ]]
           actual=$(gh run view "$INSTALLER_RUN" --repo "$GH_REPO" --json conclusion,headSha --jq '.conclusion + " " + .headSha')
           [[ "$actual" == "success $INSTALLER_COMMIT" ]]
+          actual=$(gh run view "$PORTABLE_RUN" --repo "$GH_REPO" --json conclusion,headSha --jq '.conclusion + " " + .headSha')
+          [[ "$actual" == "success $PORTABLE_COMMIT" ]]
       - name: Download the verified installer
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -35,10 +39,23 @@ jobs:
           run-id: 48429800622
           github-token: ${{ github.token }}
           path: installer
-      - name: Publish and verify the private preview
+      - name: Download the verified portable app
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: MicroSIP-MultiLine
+          run-id: 48424424104
+          github-token: ${{ github.token }}
+          path: portable
+      - name: Publish and verify both Windows downloads
         shell: bash
         run: |
           set -euo pipefail
+          (
+            cd portable
+            tr -d '\r' < SHA256SUMS.txt | sha256sum --strict --check -
+          )
+          cp portable/MicroSIP-MultiLine.exe installer/
+          tr -d '\r' < portable/SHA256SUMS.txt > installer/SHA256SUMS-Portable.txt
           cd installer
           tr -d '\r' < SHA256SUMS.txt | sha256sum --strict --check -
           cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
@@ -59,10 +76,28 @@ jobs:
           jq -e --arg tag "$RELEASE_TAG" --arg ref "$INSTALLER_COMMIT" \
             '.tag_name == $tag and .target_commitish == $ref and .prerelease and (.draft | not)' \
             "$RUNNER_TEMP/release.json" >/dev/null
-          for asset in MicroSIP-MultiLine-Setup.exe SHA256SUMS.txt; do
+          for asset in MicroSIP-MultiLine.exe SHA256SUMS-Portable.txt; do
+            if ! jq -e --arg asset "$asset" 'any(.assets[]; .name == $asset)' "$RUNNER_TEMP/release.json" >/dev/null; then
+              gh release upload "$RELEASE_TAG" "$asset" --repo "$GH_REPO"
+            fi
+          done
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/release.json"
+          for asset in MicroSIP-MultiLine-Setup.exe MicroSIP-MultiLine.exe SHA256SUMS.txt SHA256SUMS-Portable.txt; do
             digest="sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)"
             jq -e --arg asset "$asset" --arg digest "$digest" \
               'any(.assets[]; .name == $asset and .state == "uploaded" and .digest == $digest)' \
               "$RUNNER_TEMP/release.json" >/dev/null
           done
+          if ! jq -er '.body | contains("<!-- windows-downloads -->")' "$RUNNER_TEMP/release.json" >/dev/null; then
+            cat > "$RUNNER_TEMP/downloads.md" <<'NOTES'
+          <!-- windows-downloads -->
+          ## Windows downloads
+
+          - **[Installer](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine-Setup.exe)**. Run Setup to add a Start menu shortcut and an Installed Apps entry.
+          - **[Portable app](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine.exe)**. Save it to a folder you can write to, then run it directly. Its settings live next to the executable.
+
+          NOTES
+            jq -r '.body // ""' "$RUNNER_TEMP/release.json" >> "$RUNNER_TEMP/downloads.md"
+            gh release edit "$RELEASE_TAG" --repo "$GH_REPO" --notes-file "$RUNNER_TEMP/downloads.md"
+          fi
           jq -r '.html_url, (.assets[].browser_download_url)' "$RUNNER_TEMP/release.json"
