@@ -6,6 +6,14 @@ The Windows workflow downloads the [official MicroSIP 3.23.7 source archive](htt
 
 MicroSIP source is distributed under the GNU GPL. See the upstream source for copyright and license notices.
 
+## Windows installer
+
+[Download the Windows installer ZIP](https://github.com/TheMoroney/microsip-multiline/actions/runs/48429800622/artifacts/16347157202), extract it, and run `MicroSIP-MultiLine-Setup.exe`. Setup installs for the current Windows user, creates a Start menu shortcut, and adds an Installed Apps entry. The installer is unsigned. It contains the exact executable from multi-line build #5.
+
+To bring over your portable configuration, use **Export/Import → Export Configuration** in the portable copy, close it, then use **Export/Import → Import Configuration** in the installed copy. Keep any exported configuration local.
+
+[Installer verification #2](https://github.com/TheMoroney/microsip-multiline/actions/runs/48429800622) checked installation, app launch, shortcut and Installed Apps registration, reinstall, and uninstall with settings preserved. The packaging workflow uses the prior verified portable artifact as its input.
+
 ## Verified multi-line prototype
 
 [Windows build and loopback test #5](https://github.com/TheMoroney/microsip-multiline/actions/runs/48424424104) passed. The test registered two local SIP identities, placed an outgoing call using each selected identity, and observed no unregister request during selection. The runner used a software audio device. Incoming calls, audio, and authentication against a live provider still need testing.
