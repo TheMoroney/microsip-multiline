@@ -20,6 +20,13 @@ To bring over your portable configuration, use **Export/Import → Export Config
 
 [Download the Windows test ZIP](https://github.com/TheMoroney/microsip-multiline/actions/runs/48424424104/artifacts/16345351540). Extract it to its own folder and open the unsigned voice-only `MicroSIP-MultiLine.exe`. Use the main menu to add and select lines. The app uses its own portable settings. No SIP credentials are included.
 
+## Windows downloads
+
+- [Installer](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine-Setup.exe) adds a Start menu shortcut and an Installed Apps entry.
+- [Portable app](https://github.com/TheMoroney/microsip-multiline/releases/download/v3.23.7-multiline.1/MicroSIP-MultiLine.exe) runs directly from a writable folder and keeps its settings there.
+
+Both downloads are on the [private Preview 1 release page](https://github.com/TheMoroney/microsip-multiline/releases/tag/v3.23.7-multiline.1).
+
 ## Verified Windows build
 
 [GitHub Actions run #2](https://github.com/TheMoroney/microsip-multiline/actions/runs/48415992669) completed successfully on December 9, 2026. Its [build artifact](https://github.com/TheMoroney/microsip-multiline/actions/runs/48415992669/artifacts/16341113355) contains the voice-only Win32 baseline executable and its SHA-256 checksum. The first run stopped during source extraction. Switching to the runner's 7-Zip resolved that failure.
