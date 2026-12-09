@@ -53,6 +53,24 @@ index 15577c1..bc5ba4a 100644
 -#define _GLOBAL_NAME "MicroSIP"
 +#define _GLOBAL_NAME "MicroSIP Multi-Line"
  #define _GLOBAL_COMPANY "www.microsip.org"
+diff --git a/global.cpp b/global.cpp
+index 2022d13..e205f9d 100644
+--- a/global.cpp
++++ b/global.cpp
+@@ -578,6 +578,13 @@ void msip_set_sound_device(int outDev, bool forse, bool outOnly) {
+         return;
+     }
+     int in, out;
++    WCHAR testAudio[2] = {};
++    if (GetEnvironmentVariableW(L"MICROSIP_TEST_NULL_AUDIO", testAudio, _countof(testAudio)) == 1 && testAudio[0] == L'1') {
++        if (pjsua_get_snd_dev(&in, &out) != PJ_SUCCESS || in != PJSUA_SND_NULL_DEV || out != PJSUA_SND_NULL_DEV) {
++            pjsua_set_null_snd_dev();
++        }
++        return;
++    }
+     if (forse || (msip_audio_input == -1 && !outOnly) || pjsua_get_snd_dev(&in, &out) != PJ_SUCCESS || msip_audio_input != in || outDev != out) {
+         pjsua_snd_dev_param params;
+         pjsua_snd_dev_param_default(&params);
 diff --git a/mainDlg.cpp b/mainDlg.cpp
 index c06fcb3..a363dd8 100644
 --- a/mainDlg.cpp

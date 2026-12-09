@@ -22,16 +22,19 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the pinned MicroSIP Multi-Line prototype
+        id: compile
         shell: pwsh
         run: ./build/windows.ps1 -MultiLine
       - name: Verify two registrations and outbound line selection on loopback
         shell: pwsh
         run: python tests/windows_sip_smoke.py out/MicroSIP-MultiLine.exe
       - name: Attach the prototype executable and checksum
+        if: ${{ always() && steps.compile.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: MicroSIP-MultiLine
           if-no-files-found: error
+          retention-days: 14
           path: |
             out/MicroSIP-MultiLine.exe
             out/SHA256SUMS.txt

@@ -1,6 +1,7 @@
 """Exercise the Windows app with a disposable, local UDP SIP registrar."""
 import ctypes
 from ctypes import wintypes
+import os
 import re
 import shutil
 import socket
@@ -86,7 +87,8 @@ def run_smoke(exe):
                 f"server={endpoint}\ndomain={endpoint}\ntransport=udp\nregisterRefresh=120\n"
             )
         app.with_suffix(".ini").write_text(config, encoding="utf-16")
-        process = subprocess.Popen([str(app), "/minimized"], cwd=folder)
+        environment = {**os.environ, "MICROSIP_TEST_NULL_AUDIO": "1"}
+        process = subprocess.Popen([str(app), "/minimized"], cwd=folder, env=environment)
         registrations = set()
         unregistered = set()
         invites = set()
