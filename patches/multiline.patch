@@ -1,0 +1,670 @@
+diff --git a/AccountDlg.cpp b/AccountDlg.cpp
+index 1bcf4db..0691b77 100644
+--- a/AccountDlg.cpp
++++ b/AccountDlg.cpp
+@@ -519,7 +519,9 @@ void AccountDlg::OnBnClickedOk()
+     accountSettings.AccountSave(accountId, &m_Account);
+ 
+     if (accountId) {
+-        mainDlg->PJAccountDelete(true);
++        mainDlg->PJRemoveLine(accountId);
++        mainDlg->Unsubscribe();
++        password.Empty();
+ 
+         accountSettings.accountId = accountId;
+         accountSettings.account = m_Account;
+@@ -679,20 +681,21 @@ void AccountDlg::OnNMClickSyslinkDelete(NMHDR * pNMHDR, LRESULT * pResult)
+             i++;
+         }
+         accountSettings.AccountDelete(i);
+-        if (accountId && accountId == accountSettings.accountId) {
+-            mainDlg->PJAccountDelete(true);
++        mainDlg->RenumberLinesAfterDelete(accountId);
++        if (accountId == accountSettings.accountId) {
+             if (i > 1) {
+-                accountSettings.accountId = 1;
+-                accountSettings.AccountLoad(accountSettings.accountId, &accountSettings.account);
+-                mainDlg->OnAccountChanged();
+-                mainDlg->InitUI();
+-                mainDlg->PJAccountAdd();
++                mainDlg->SelectOutboundLine(1);
+             }
+             else {
+                 accountSettings.accountId = 0;
++                password.Empty();
+                 mainDlg->OnAccountChanged();
+                 mainDlg->InitUI();
++                accountSettings.SettingsSave();
+             }
++        }
++        else if (accountId < accountSettings.accountId) {
++            --accountSettings.accountId;
+             accountSettings.SettingsSave();
+         }
+         OnClose();
+diff --git a/const.h b/const.h
+index 15577c1..bc5ba4a 100644
+--- a/const.h
++++ b/const.h
+@@ -23,5 +23,5 @@
+ #define _GLOBAL_TIMESTAMP 1795707591
+ #define _GLOBAL_KEY "*********"
+ #define _GLOBAL_VIDEO
+-#define _GLOBAL_NAME "MicroSIP"
++#define _GLOBAL_NAME "MicroSIP Multi-Line"
+ #define _GLOBAL_COMPANY "www.microsip.org"
+diff --git a/mainDlg.cpp b/mainDlg.cpp
+index c06fcb3..a363dd8 100644
+--- a/mainDlg.cpp
++++ b/mainDlg.cpp
+@@ -145,6 +145,9 @@ static void on_reg_started2(pjsua_acc_id acc_id, pjsua_reg_info* info)
+ 
+ LRESULT MainDlg::onRegStarted(WPARAM wParam, LPARAM lParam)
+ {
++    if ((pjsua_acc_id)wParam != account) {
++        return 0;
++    }
+     usersDirectorySequence = 0;
+ 
+     bool show = !mainDlg->messagesDlg->GetCallsCount();
+@@ -156,6 +159,12 @@ LRESULT MainDlg::onRegStarted(WPARAM wParam, LPARAM lParam)
+     return 0;
+ }
+ 
++struct RegistrationEvent {
++    pjsua_acc_id accountId;
++    int code;
++    CString error;
++};
++
+ static void on_reg_state2(pjsua_acc_id acc_id, pjsua_reg_info* info)
+ {
+     statistics.cbRegState++;
+@@ -163,30 +172,37 @@ static void on_reg_state2(pjsua_acc_id acc_id, pjsua_reg_info* info)
+     if (!IsWindow(mainDlg->m_hWnd)) {
+         return;
+     }
+-    CString* str = nullptr;
+-    if (info->cbparam->code >= 400 && info->cbparam->rdata) {
++    auto* event = new RegistrationEvent{acc_id, (int)info->cbparam->code, CString()};
++    if (event->code >= 400 && info->cbparam->rdata) {
+         pjsip_generic_string_hdr* hsr;
+         const pj_str_t headerError = { "P-Registrar-Error",17 };
+         hsr = (pjsip_generic_string_hdr*)pjsip_msg_find_hdr_by_name(info->cbparam->rdata->msg_info.msg, &headerError, NULL);
+         if (hsr) {
+-            str = new CString();
+-            str->SetString(MSIP::PjToStr(&hsr->hvalue, true));
++            event->error = MSIP::PjToStr(&hsr->hvalue, true);
+         }
+     }
+-    PostMessage(mainDlg->m_hWnd, UM_ON_REG_STATE2, (WPARAM)info->cbparam->code, (LPARAM)str);
++    if (!PostMessage(mainDlg->m_hWnd, UM_ON_REG_STATE2, 0, (LPARAM)event)) {
++        delete event;
++    }
+ }
+ 
+ LRESULT MainDlg::onRegState2(WPARAM wParam, LPARAM lParam)
+ {
+-    int code = wParam;
+-    CString headerError;
+-    if (lParam) {
+-        CString* str = (CString*)lParam;
+-        headerError = *str;
+-        delete str;
++    const auto* event = reinterpret_cast<const RegistrationEvent*>(lParam);
++    if (!event) {
++        return 0;
++    }
++    const bool selected = event->accountId == account;
++    const int code = event->code;
++    const CString headerError = event->error;
++    delete event;
++    pjsua_acc_info info = {};
++    if (!selected || !is_pjsua_running() ||
++        pjsua_acc_get_info(account, &info) != PJ_SUCCESS || (int)info.status != code) {
++        return 0;
+     }
+ 
+-    if (code == 200) {
++    if (code / 100 == 2 && info.expires > 0) {
+         Subscribe();
+         if (usersDirectorySequence == 0) {
+             if (accountSettings.usersDirectory.Find(_T("%s")) != -1 || accountSettings.usersDirectory.Find(_T("{")) != -1) {
+@@ -998,7 +1014,7 @@ LRESULT MainDlg::onIncomingCall(WPARAM wParam, LPARAM lParam)
+                     call_user_data* user_data_curr = (call_user_data*)pjsua_call_get_user_data(call_info_curr.id);
+                     SIPURI sipuri_curr;
+                     ParseCallSIPURI(&call_info_curr, user_data_curr, sipuri_curr);
+-                    if (call_info_curr.id != call_info->id &&
++                    if (call_info_curr.id != call_info->id && call_info_curr.acc_id == call_info->acc_id &&
+                         sipuri.user + _T("@") + sipuri.domain == sipuri_curr.user + _T("@") + sipuri_curr.domain
+                         ) {
+                         busy = true;
+@@ -1034,6 +1050,9 @@ LRESULT MainDlg::onIncomingCall(WPARAM wParam, LPARAM lParam)
+         else {
+             bool reject = false;
+             CString reason;
++            const Account* receivingLine = FindLine(call_info->acc_id);
++            const CString receivingUser = receivingLine ? receivingLine->username : get_account_username();
++            const CString receivingDomain = receivingLine ? receivingLine->domain : get_account_domain();
+             if (accountSettings.denyIncoming == _T("all")) {
+                 reject = true;
+             }
+@@ -1044,7 +1063,7 @@ LRESULT MainDlg::onIncomingCall(WPARAM wParam, LPARAM lParam)
+             else if (accountSettings.denyIncoming == _T("user")) {
+                 SIPURI sipuri_curr;
+                 MSIP::ParseSIPURI(MSIP::PjToStr(&call_info->local_info, TRUE), sipuri_curr);
+-                if (sipuri_curr.user != get_account_username()) {
++                if (sipuri_curr.user != receivingUser) {
+                     reject = true;
+                 }
+             }
+@@ -1052,14 +1071,14 @@ LRESULT MainDlg::onIncomingCall(WPARAM wParam, LPARAM lParam)
+                 SIPURI sipuri_curr;
+                 MSIP::ParseSIPURI(MSIP::PjToStr(&call_info->local_info, TRUE), sipuri_curr);
+                 if (accountSettings.accountId) {
+-                    if (sipuri_curr.domain != get_account_domain()) {
++                    if (sipuri_curr.domain != receivingDomain) {
+                         reject = true;
+                     }
+                 }
+             }
+             else if (accountSettings.denyIncoming == _T("remotedomain")) {
+                 if (accountSettings.accountId) {
+-                    if (sipuri.domain != get_account_domain()) {
++                    if (sipuri.domain != receivingDomain) {
+                         reject = true;
+                     }
+                 }
+@@ -1067,11 +1086,11 @@ LRESULT MainDlg::onIncomingCall(WPARAM wParam, LPARAM lParam)
+             else if (accountSettings.denyIncoming == _T("userdomain")) {
+                 SIPURI sipuri_curr;
+                 MSIP::ParseSIPURI(MSIP::PjToStr(&call_info->local_info, TRUE), sipuri_curr);
+-                if (sipuri_curr.user != get_account_username()) {
++                if (sipuri_curr.user != receivingUser) {
+                     reject = true;
+                 }
+                 else {
+-                    CString domain = get_account_domain();
++                    const CString& domain = receivingDomain;
+                     if (domain != _T("") && sipuri_curr.domain != domain) {
+                         reject = true;
+                     }
+@@ -2464,18 +2483,15 @@ void MainDlg::OnMenuAccountChange(UINT nID)
+ {
+     int idNew = nID - ID_ACCOUNT_CHANGE_RANGE + 1;
+     if (accountSettings.accountId != idNew) {
+-        if (accountSettings.accountId) {
+-            PJAccountDelete(true);
+-        }
+-        accountSettings.accountId = idNew;
+-        accountSettings.AccountLoad(accountSettings.accountId, &accountSettings.account);
++        SelectOutboundLine(idNew);
++        return;
+     }
+     else {
+         if (accountSettings.accountId) {
+             if (!accountSettings.skipMakeActivePrompt) {
+                 CString str;
+                 if (!accountSettings.account.server.IsEmpty()) {
+-                    str = L"This will disconnect you from the PBX server. You will no longer be able to make or receive calls. Are you sure?";
++                    str = L"This will disconnect all SIP lines. Are you sure?";
+                 }
+                 else {
+                     str = L"You will no longer be able to make outgoing calls using this account. Are you sure?";
+@@ -2487,7 +2503,7 @@ void MainDlg::OnMenuAccountChange(UINT nID)
+                 config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+                 config.dwCommonButtons = TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON;
+                 config.pszWindowTitle = _T(_GLOBAL_NAME_NICE);
+-                config.pszMainInstruction = Translate(L"Disable Account?");
++                config.pszMainInstruction = Translate(L"Disable SIP lines?");
+                 config.pszContent = Translate(str);
+                 config.pszVerificationText = Translate(L"Don't show this message again");
+                 config.pfCallback = NULL;
+@@ -2762,7 +2778,7 @@ void MainDlg::MainPopupMenu(bool isMenuButton)
+                     if (!accountSettings.AccountLoad(i + 1, &acc)) {
+                         break;
+                     }
+-                    str = GetAccountLabel(&acc, i);
++                    str = GetAccountLabel(&acc, i) + _T(" - ") + LineStatus(i + 1);
+                     tracker->InsertMenu(ID_ACCOUNT_ADD, (accountSettings.accountId == i + 1 ? MF_CHECKED : 0), ID_ACCOUNT_CHANGE_RANGE + i, str);
+                     editMenu.AppendMenu(MF_STRING, ID_ACCOUNT_EDIT_RANGE + i, str);
+                     if (!checked) {
+@@ -2770,13 +2786,7 @@ void MainDlg::MainPopupMenu(bool isMenuButton)
+                     }
+                     i++;
+                 }
+-                if (i == 1) {
+-                        MENUITEMINFO menuItemInfo;
+-                        menuItemInfo.cbSize = sizeof(MENUITEMINFO);
+-                        menuItemInfo.fMask = MIIM_STRING;
+-                        menuItemInfo.dwTypeData = Translate(_T("Make Active"));
+-                        tracker->SetMenuItemInfo(ID_ACCOUNT_CHANGE_RANGE, &menuItemInfo);
+-                }
++
+                 str = Translate(_T("Edit Account"));
+                 str.Append(_T("\tCtrl+M"));
+                 if (i == 1) {
+@@ -2943,6 +2953,10 @@ LRESULT MainDlg::onCreateRingingDlg(WPARAM wParam, LPARAM lParam)
+         MSIP::ParseSIPURI(info, sipuriLocal);
+         info = (!sipuriLocal.user.IsEmpty() ? sipuriLocal.user + _T("@") : _T("")) + sipuriLocal.domain;
+         str.AppendFormat(_T("%s: %s\r\n"), Translate(_T("To")), info);
++        const Account* line = FindLine(call_info.acc_id);
++        if (line && !line->label.IsEmpty()) {
++            str.AppendFormat(_T("Line: %s\r\n"), line->label.GetString());
++        }
+ 
+         if (!user_data->diversion.IsEmpty()) {
+             str.AppendFormat(_T("%s: %s\r\n"), Translate(_T("Diversion")), user_data->diversion);
+@@ -4008,9 +4022,7 @@ void MainDlg::PJDestroy(bool exit)
+ 
+     playerId = PJSUA_INVALID_ID;
+ 
+-    if (accountSettings.accountId) {
+-        PJAccountDelete(false, exit);
+-    }
++    PJAccountDelete(false, exit);
+ 
+     g_bRunning = false;
+     statistics.pjDestroyTime2 = GetTickCount64();
+@@ -4107,7 +4119,7 @@ void MainDlg::PJAccountConfig(pjsua_acc_config * acc_cfg, Account * account)
+     }
+ 
+     acc_cfg->cred_count = 1;
+-    acc_cfg->cred_info[0].username = MSIP::StrToPjStr(!account->authID.IsEmpty() ? account->authID : (isLocal ? account->username : get_account_username()));
++    acc_cfg->cred_info[0].username = MSIP::StrToPjStr(account->authID.IsEmpty() ? account->username : account->authID);
+     acc_cfg->cred_info[0].realm = pj_str("*");
+     acc_cfg->cred_info[0].scheme = pj_str("Digest");
+     if (!account->digest.IsEmpty()) {
+@@ -4116,15 +4128,15 @@ void MainDlg::PJAccountConfig(pjsua_acc_config * acc_cfg, Account * account)
+     }
+     else {
+         acc_cfg->cred_info[0].data_type = PJSIP_CRED_DATA_PLAIN_PASSWD;
+-        acc_cfg->cred_info[0].data = MSIP::StrToPjStr((isLocal ? account->password : get_account_password()));
++        acc_cfg->cred_info[0].data = MSIP::StrToPjStr(account == &accountSettings.account ? get_account_password() : account->password);
+     }
+ 
+     CStringList proxies;
+     get_account_proxy(account, proxies);
+-    acc_cfg->proxy_cnt = proxies.GetCount();
++    acc_cfg->proxy_cnt = (unsigned)min(proxies.GetCount(), (INT_PTR)PJ_ARRAY_SIZE(acc_cfg->proxy));
+     POSITION pos = proxies.GetHeadPosition();
+-    int i = 0;
+-    while (pos) {
++    unsigned i = 0;
++    while (i < acc_cfg->proxy_cnt) {
+         CString proxy = proxies.GetNext(pos);
+         proxy = _T("sip:") + proxy;
+         if (account->port > 0) {
+@@ -4143,96 +4155,161 @@ void MainDlg::PJAccountConfig(pjsua_acc_config * acc_cfg, Account * account)
+ /**
+  * Add account is not exists.
+  */
+-void MainDlg::PJAccountAdd()
++bool MainDlg::LoadLine(int id, Account& settings)
+ {
+-    if (!is_pjsua_running() || pjsua_acc_is_valid(account)) {
+-        return;
+-    }
+-    CString str;
+-
+-    if (!accountSettings.accountId) {
+-        return;
++    if (!accountSettings.AccountLoad(id, &settings)) {
++        return false;
+     }
+-    if (accountSettings.account.username.IsEmpty()
+-        ) {
+-        OnAccount(0, 0);
+-        return;
++    const auto line = sipLines.find(id);
++    if (line != sipLines.end() && settings.username.IsEmpty()) {
++        // The GUI can keep an unremembered login active until the app exits.
++        settings.username = line->second.settings.username;
++        settings.password = line->second.settings.password;
++        settings.rememberPassword = false;
+     }
+-    PJAccountAddRaw();
++    return true;
+ }
+ 
+-void MainDlg::PJAccountAddRaw()
++const Account* MainDlg::FindLine(pjsua_acc_id id) const
+ {
+-    CString str;
++    for (const auto& line : sipLines) {
++        if (line.second.id == id) {
++            return &line.second.settings;
++        }
++    }
++    return nullptr;
++}
+ 
+-    CString title = _T(_GLOBAL_NAME_VISIBLE);
+-    CString titleAdder;
+-    CString usernameLocal;
+-    usernameLocal = accountSettings.account.username;
+-    if (!accountSettings.account.label.IsEmpty())
+-    {
+-        titleAdder = accountSettings.account.label;
++CString MainDlg::LineStatus(int id)
++{
++    const auto line = sipLines.find(id);
++    pjsua_acc_info info = {};
++    if (!is_pjsua_running() || line == sipLines.end() ||
++        pjsua_acc_get_info(line->second.id, &info) != PJ_SUCCESS) {
++        return Translate(_T("Inactive"));
+     }
+-    else if (!accountSettings.account.displayName.IsEmpty())
+-    {
+-        titleAdder = accountSettings.account.displayName;
++    if (!info.has_registration) {
++        return Translate(_T("No registration"));
+     }
+-    else if (!usernameLocal.IsEmpty())
+-    {
+-        titleAdder = usernameLocal;
++    if (info.status / 100 == 2 && info.expires > 0) {
++        return Translate(_T("Registered"));
+     }
+-    if (!titleAdder.IsEmpty()) {
+-        title.AppendFormat(_T(" - %s"), titleAdder);
++    if (info.status >= 300) {
++        CString status;
++        status.Format(_T("%s (%d)"), Translate(_T("Registration failed")), (int)info.status);
++        return status;
+     }
+-    SetPaneText2(accountSettings.account.username);
+-    SetWindowText(title);
+-    pageDialer->SetName();
++    return Translate(_T("Connecting"));
++}
+ 
+-    pjsua_acc_config acc_cfg;
+-    PJAccountConfig(&acc_cfg, &accountSettings.account);
++void MainDlg::SelectOutboundLine(int id)
++{
++    Account selected;
++    if (!LoadLine(id, selected)) {
++        return;
++    }
++    Unsubscribe();
++    password.Empty();
++    accountSettings.accountId = id;
++    accountSettings.account = selected;
++    accountSettings.account.rememberPassword = selected.rememberPassword;
++    accountSettings.SettingsSave();
++    OnAccountChanged();
++    PJAccountAdd();
++}
+ 
+-    //-- port knocker
+-    MSIP::PortKnock();
++pj_status_t MainDlg::PJAddLine(int id, Account& settings, bool selected)
++{
++    pjsua_acc_config config;
++    PJAccountConfig(&config, &settings);
+ 
+-    //--
+-    bool ok = false;
+-    pj_status_t status = -1;
+-    //--
+-    CString localURI;
+-    if (!get_account_display_name(&accountSettings.account).IsEmpty()) {
+-        localURI = _T("\"") + get_account_display_name(&accountSettings.account) + _T("\" ");
++    const CString displayName = get_account_display_name(&settings);
++    CString uri = _T("sip:") + settings.username;
++    if (settings.username.Find('@') == -1) {
++        uri += _T("@") + settings.domain;
+     }
+-    localURI += GetSIPURI(get_account_username());
+-    acc_cfg.id = MSIP::StrToPjStr(localURI);
+-    //--
+-    if (get_account_server().IsEmpty()) {
+-        acc_cfg.register_on_acc_add = PJ_FALSE;
++    AddTransportSuffix(uri, &settings);
++    uri = _T("<") + uri + _T(">");
++    if (!displayName.IsEmpty()) {
++        uri = _T("\"") + displayName + _T("\" ") + uri;
+     }
+-    else {
+-        CString regURI;
+-        regURI.Format(_T("sip:%s"), get_account_server());
+-        AddTransportSuffix(regURI, &accountSettings.account);
+-        acc_cfg.reg_uri = MSIP::StrToPjStr(regURI);
++    config.id = MSIP::StrToPjStr(uri);
++
++    if (settings.server.IsEmpty()) {
++        config.register_on_acc_add = PJ_FALSE;
++    } else {
++        CString registrar = _T("sip:") + settings.server;
++        AddTransportSuffix(registrar, &settings);
++        config.reg_uri = MSIP::StrToPjStr(registrar);
+     }
+-    //--
+-    status = pjsua_acc_add(&acc_cfg, PJ_TRUE, &account);
+-    free(acc_cfg.id.ptr);
+-    if (acc_cfg.reg_uri.ptr) {
+-        free(acc_cfg.reg_uri.ptr);
++
++    pjsua_acc_id registration = PJSUA_INVALID_ID;
++    const pj_status_t result = pjsua_acc_add(&config, selected ? PJ_TRUE : PJ_FALSE, &registration);
++    free(config.id.ptr);
++    free(config.reg_uri.ptr);
++    free(config.cred_info[0].username.ptr);
++    free(config.cred_info[0].data.ptr);
++    free(config.rtp_cfg.public_addr.ptr);
++    for (unsigned i = 0; i < config.proxy_cnt; ++i) {
++        free(config.proxy[i].ptr);
+     }
+-    if (status == PJ_SUCCESS) {
+-        ok = true;
+-        if (acc_cfg.register_on_acc_add == PJ_FALSE) {
++    if (result == PJ_SUCCESS) {
++        sipLines.emplace(id, SipLine{ registration, settings });
++    }
++    return result;
++}
++
++void MainDlg::PJAccountAdd()
++{
++    if (!is_pjsua_running() || !accountSettings.accountId) {
++        return;
++    }
++
++    const int selectedId = accountSettings.accountId;
++    Account& selected = accountSettings.account;
++    auto active = sipLines.find(selectedId);
++    if (active == sipLines.end() && !selected.username.IsEmpty()) {
++        MSIP::PortKnock();
++        const pj_status_t result = PJAddLine(selectedId, selected, true);
++        if (result != PJ_SUCCESS) {
++            MSIP::ShowErrorMessage(this, result);
++        }
++        active = sipLines.find(selectedId);
++    }
++    account = active == sipLines.end() ? PJSUA_INVALID_ID : active->second.id;
++    if (account != PJSUA_INVALID_ID) {
++        pjsua_acc_set_default(account);
++        CString title = _T(_GLOBAL_NAME_VISIBLE);
++        title.AppendFormat(_T(" - %s"), GetAccountLabel(&selected, selectedId - 1).GetString());
++        SetPaneText2(selected.username);
++        SetWindowText(title);
++        pageDialer->SetName();
++
++        pjsua_acc_info info = {};
++        if (pjsua_acc_get_info(account, &info) == PJ_SUCCESS &&
++            (!info.has_registration || (info.status / 100 == 2 && info.expires > 0))) {
+             Subscribe();
++            PublishStatus(true, false);
+         }
+     }
+-    if (!ok) {
+-        if (status != -1) {
+-            MSIP::ShowErrorMessage(this, status);
++    UpdateWindowText();
++
++    for (int id = 1; id <= 100; ++id) {
++        Account candidate;
++        if (!accountSettings.AccountLoad(id, &candidate)) {
++            break;
++        }
++        if (id != selectedId && !candidate.username.IsEmpty() &&
++            !candidate.server.IsEmpty() && sipLines.find(id) == sipLines.end()) {
++            const pj_status_t result = PJAddLine(id, candidate, false);
++            if (result != PJ_SUCCESS) {
++                PJ_LOG(2, (THIS_FILENAME, "Could not add saved SIP line %d: %d", id, result));
++            }
+         }
+-        UpdateWindowText(_T(""), IDI_DEFAULT, true);
+     }
+-    PublishStatus(true, acc_cfg.register_on_acc_add);
++    if (selected.username.IsEmpty()) {
++        OnAccount(0, 0);
++    }
+ }
+ 
+ void MainDlg::PJAccountAddLocal()
+@@ -4272,14 +4349,36 @@ void MainDlg::PJAccountAddLocal()
+ /**
+  * Delete account if exists.
+  */
+-void MainDlg::PJAccountDelete(bool deep, bool exit, CStringA code)
++void MainDlg::PJRemoveLine(int id)
+ {
+-    Unsubscribe();
+-    if (pjsua_acc_is_valid(account)) {
+-        pjsua_acc_del(account);
++    const auto line = sipLines.find(id);
++    if (line == sipLines.end()) {
++        return;
++    }
++    if (line->second.id == account) {
++        Unsubscribe();
+         account = PJSUA_INVALID_ID;
+     }
++    pjsua_acc_del(line->second.id);
++    sipLines.erase(line);
++}
++
++void MainDlg::RenumberLinesAfterDelete(int id)
++{
++    PJRemoveLine(id);
++    std::map<int, SipLine> remaining;
++    for (const auto& line : sipLines) {
++        remaining.emplace(line.first > id ? line.first - 1 : line.first, line.second);
++    }
++    sipLines.swap(remaining);
++}
+ 
++void MainDlg::PJAccountDelete(bool deep, bool exit, CStringA code)
++{
++    while (!sipLines.empty()) {
++        PJRemoveLine(sipLines.begin()->first);
++    }
++    account = PJSUA_INVALID_ID;
+ }
+ 
+ void MainDlg::PJAccountDeleteLocal()
+@@ -4742,24 +4841,17 @@ void MainDlg::DialNumberFromCommandLine(CString params) {
+                     if (pos != -1) {
+                         account.password = params.Mid(pos + 10);
+                         accountSettings.AccountSave(accountId, &account);
++                        PJRemoveLine(accountId);
+                         if (accountSettings.accountId == accountId) {
+-                            PJAccountDelete();
+-                            accountSettings.AccountLoad(accountSettings.accountId, &accountSettings.account);
+-                            OnAccountChanged();
++                            SelectOutboundLine(accountId);
++                        } else {
+                             PJAccountAdd();
+                         }
+                         params.Empty();
+                     }
+                     else {
+                         if (accountSettings.accountId != accountId) {
+-                            if (accountSettings.accountId) {
+-                                PJAccountDelete();
+-                            }
+-                            accountSettings.accountId = accountId;
+-                            accountSettings.AccountLoad(accountSettings.accountId, &accountSettings.account);
+-                            accountSettings.SettingsSave();
+-                            OnAccountChanged();
+-                            PJAccountAdd();
++                            SelectOutboundLine(accountId);
+                         }
+                     }
+ 
+@@ -4770,10 +4862,10 @@ void MainDlg::DialNumberFromCommandLine(CString params) {
+             }
+         }
+         if (pos2 == -1) {
+-            params.Delete(pos - 1, params.GetLength());
++            params.Truncate(pos > 0 && params[pos - 1] == _T(' ') ? pos - 1 : pos);
+         }
+         else {
+-            params.Delete(pos, pos + 9 + pos2 + 1);
++            params.Delete(pos, 9 + pos2 + 1);
+         }
+     }
+         if (params == _T("/answer")) {
+@@ -6097,19 +6189,10 @@ void MainDlg::OnCheckUpdates()
+ 
+ void MainDlg::CheckUpdates()
+ {
+-    CString url;
+-    url = _T("http://update.microsip.org/softphone-update.txt");
+-    url.AppendFormat(_T("?version=%s&client=%s&lang=%s&type=%s"),
+-        _T(_GLOBAL_VERSION),
+-        CString(urlencode(MSIP::Utf8EncodeUni(CString(
+-            _T(_GLOBAL_NAME_VISIBLE)
+-        )))),
+-        CString(urlencode(MSIP::Utf8EncodeUni(CString(langPack.language)))),
+-        accountSettings.isPortable ? _T("portable") : _T("exe"));
+-#ifndef _GLOBAL_VIDEO
+-    url.Append(_T("&lite=1"));
+-#endif
+-    URLGetAsync(url, m_hWnd, UM_UPDATE_CHECKER_LOADED);
++    if (updateCheckerShow) {
++        AfxMessageBox(_T("Get Multi-Line prototype updates from its GitHub repository."));
++        updateCheckerShow = false;
++    }
+ }
+ 
+ LRESULT MainDlg::OnUpdateCheckerLoaded(WPARAM wParam, LPARAM lParam)
+diff --git a/mainDlg.h b/mainDlg.h
+index 0770597..7c0551d 100644
+--- a/mainDlg.h
++++ b/mainDlg.h
+@@ -47,6 +47,7 @@
+ #include "PreviewDlg.h"
+ #include "TransferDlg.h"
+ #include "StatusBar.h"
++#include <map>
+ 
+ // MainDlg dialog
+ class MainDlg : public CBaseDialog
+@@ -103,7 +104,23 @@ public:
+     void PJCreate();
+     void PJDestroy(bool exit = false);
+     void PJAccountAdd();
+-    void PJAccountAddRaw();
++    void PJRemoveLine(int id);
++    void RenumberLinesAfterDelete(int id);
++    void SelectOutboundLine(int id);
++    bool LoadLine(int id, Account& settings);
++    const Account* FindLine(pjsua_acc_id id) const;
++    CString LineStatus(int id);
++
++private:
++    struct SipLine {
++        pjsua_acc_id id;
++        Account settings;
++    };
++    // Accessed only on the window thread. SIP callbacks post window messages.
++    std::map<int, SipLine> sipLines;
++    pj_status_t PJAddLine(int id, Account& settings, bool selected);
++
++public:
+     void PJAccountAddLocal();
+     void PJAccountDelete(bool deep = false, bool exit = false, CStringA code = "");
+     void PJAccountDeleteLocal();

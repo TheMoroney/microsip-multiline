@@ -1,32 +1,37 @@
-name: Build MicroSIP Windows voice baseline
+name: Build MicroSIP Multi-Line for Windows
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, multiline-prototype]
     paths:
       - '.github/workflows/windows.yml'
       - 'build/**'
+      - 'patches/**'
+      - 'tests/**'
 
 permissions:
   contents: read
 
 jobs:
-  windows-voice-baseline:
+  windows-multiline:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Build the pinned MicroSIP voice baseline
+      - name: Build the pinned MicroSIP Multi-Line prototype
         shell: pwsh
-        run: ./build/windows.ps1
-      - name: Attach the baseline executable and checksum
+        run: ./build/windows.ps1 -MultiLine
+      - name: Verify two registrations and outbound line selection on loopback
+        shell: pwsh
+        run: python tests/windows_sip_smoke.py out/MicroSIP-MultiLine.exe
+      - name: Attach the prototype executable and checksum
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: MicroSIP-3.23.7-voice-baseline
+          name: MicroSIP-MultiLine
           if-no-files-found: error
           path: |
-            out/MicroSIP-3.23.7-voice-baseline.exe
+            out/MicroSIP-MultiLine.exe
             out/SHA256SUMS.txt
