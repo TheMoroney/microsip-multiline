@@ -5,7 +5,9 @@
 #include <QHash>
 #include <QMutex>
 #include <QObject>
+#include <QPair>
 #include <QString>
+#include <QVector>
 
 #include <pjsua-lib/pjsua.h>
 
@@ -22,6 +24,11 @@ public:
     void unregisterAccount(int accountId);
     bool makeCall(int accountId, const QString& number);
     bool sendDtmf(const QString& digits);
+    QVector<QPair<int, QString>> captureDevices() const;
+    QVector<QPair<int, QString>> playbackDevices() const;
+    bool setAudioDevices(int captureDevice, int playbackDevice);
+    bool setInputVolume(int volume);
+    bool setOutputVolume(int volume);
     void answerCall();
     void hangupCall();
 

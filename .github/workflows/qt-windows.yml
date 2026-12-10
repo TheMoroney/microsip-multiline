@@ -1,0 +1,43 @@
+name: Build and package MicroSIP Universal for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'qt/**'
+      - 'build/qt-windows.ps1'
+      - 'build/qt-windows-installer.ps1'
+      - 'installer/qt-microsip.nsi'
+      - '.github/workflows/qt-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install Qt 6.8.3
+        shell: pwsh
+        run: |
+          python -m pip install aqtinstall
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --modules qtmultimedia -O C:\Qt
+      - name: Build Qt application
+        shell: pwsh
+        run: ./build/qt-windows.ps1
+      - name: Build Windows installer
+        shell: pwsh
+        run: ./build/qt-windows-installer.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MicroSIPUniversal-Windows-Installer
+          if-no-files-found: error
+          path: |
+            dist/MicroSIPUniversal-Setup.exe
+            dist/SHA256SUMS.txt

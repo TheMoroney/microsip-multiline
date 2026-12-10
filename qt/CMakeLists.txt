@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Multimedia)
 
 if(WIN32)
     if(NOT PJSIP_ROOT)
@@ -88,6 +88,7 @@ target_include_directories(MicroSIPUniversal PRIVATE
 
 target_link_libraries(MicroSIPUniversal PRIVATE
     Qt6::Widgets
+    Qt6::Multimedia
     ${PJSIP_LINK_LIBRARIES})
 
 set_target_properties(MicroSIPUniversal PROPERTIES

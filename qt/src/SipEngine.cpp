@@ -19,6 +19,26 @@ pj_str_t pjString(const std::string& value, pj_str_t& storage) {
     storage = pj_str(const_cast<char*>(value.c_str()));
     return storage;
 }
+
+QString callerIdName(const SipAccount& account) {
+    if (!account.displayName.isEmpty()) {
+        return account.displayName;
+    }
+    QString domain = account.domain.isEmpty()
+        ? account.server
+        : account.domain;
+    QString label = domain.section('.', 0, 0).trimmed();
+    if (label.endsWith("acoustics", Qt::CaseInsensitive)
+        && label.size() > 9) {
+        label = label.left(label.size() - 9) + " Acoustics";
+    }
+    label.replace('-', ' ');
+    label.replace('_', ' ');
+    if (!label.isEmpty()) {
+        label[0] = label[0].toUpper();
+    }
+    return label;
+}
 }
 
 SipEngine::SipEngine(QObject* parent)
@@ -175,14 +195,15 @@ int SipEngine::registerAccount(const SipAccount& account) {
         ? account.server
         : account.domain;
     std::string id;
-    if (!account.displayName.isEmpty()) {
-        id = "\"" + account.displayName.toStdString() + "\" <sip:";
+    const QString displayName = callerIdName(account);
+    if (!displayName.isEmpty()) {
+        id = "\"" + displayName.toStdString() + "\" <sip:";
     }
     else {
         id = "sip:";
     }
     id += account.username.toStdString() + "@" + domain.toStdString();
-    if (!account.displayName.isEmpty()) {
+    if (!displayName.isEmpty()) {
         id += ">";
     }
 
@@ -267,9 +288,22 @@ bool SipEngine::makeCall(int accountId, const QString& number) {
 
     QString target = number;
     if (!target.contains('@')) {
-        QString domain = m_accounts.value(accountId).domain;
+        target.remove('-');
+        target.remove('(');
+        target.remove(')');
+        target.remove('/');
+        target.remove(' ');
+        const SipAccount account = m_accounts.value(accountId);
+        if (target.length() > 3
+            && !account.dialingPrefix.isEmpty()) {
+            if (target.startsWith('+')) {
+                target.remove(0, 1);
+            }
+            target = account.dialingPrefix + target;
+        }
+        QString domain = account.domain;
         if (domain.isEmpty()) {
-            domain = m_accounts.value(accountId).server;
+            domain = account.server;
         }
         target = "sip:" + target + "@" + domain;
     }
@@ -280,9 +314,45 @@ bool SipEngine::makeCall(int accountId, const QString& number) {
     std::string targetUtf8 = target.toStdString();
     pj_str_t targetStorage;
     pj_str_t targetUri = pjString(targetUtf8, targetStorage);
+    pjsua_msg_data msgData;
+    pjsua_msg_data_init(&msgData);
+    pjsip_generic_string_hdr preferredIdentity;
+    pjsip_generic_string_hdr assertedIdentity;
+    pjsip_generic_string_hdr remotePartyHeader;
+    static char preferredNameValue[] = "P-Preferred-Identity";
+    static char assertedNameValue[] = "P-Asserted-Identity";
+    static char remotePartyNameValue[] = "Remote-Party-ID";
+    pj_str_t preferredName = pj_str(preferredNameValue);
+    pj_str_t assertedName = pj_str(assertedNameValue);
+    pj_str_t remotePartyName = pj_str(remotePartyNameValue);
+    const SipAccount account = m_accounts.value(accountId);
+    const QString domain = account.domain.isEmpty()
+        ? account.server
+        : account.domain;
+    const QString callerId = "\"" + callerIdName(account)
+        + "\" <sip:" + account.username + "@" + domain + ">";
+    std::string callerIdUtf8 = callerId.toStdString();
+    pj_str_t callerIdStorage;
+    pj_str_t callerIdValue = pjString(callerIdUtf8, callerIdStorage);
+    const QString remotePartyIdText = callerId
+        + ";screen=yes;party=calling";
+    std::string remotePartyIdUtf8 = remotePartyIdText.toStdString();
+    pj_str_t remotePartyIdStorage;
+    pj_str_t remotePartyIdValue =
+        pjString(remotePartyIdUtf8, remotePartyIdStorage);
+    pjsip_generic_string_hdr_init2(
+        &preferredIdentity, &preferredName, &callerIdValue);
+    pjsip_generic_string_hdr_init2(
+        &assertedIdentity, &assertedName, &callerIdValue);
+    pjsip_generic_string_hdr_init2(
+        &remotePartyHeader, &remotePartyName, &remotePartyIdValue);
+    pj_list_push_back(&msgData.hdr_list, &preferredIdentity);
+    pj_list_push_back(&msgData.hdr_list, &assertedIdentity);
+    pj_list_push_back(&msgData.hdr_list, &remotePartyHeader);
+
     pjsua_call_id callId = PJSUA_INVALID_ID;
     pj_status_t status = pjsua_call_make_call(accountId, &targetUri, 0,
-        nullptr, nullptr, &callId);
+        &msgData, nullptr, &callId);
     if (status != PJ_SUCCESS) {
         emit errorOccurred("Unable to place the call.");
         return false;
@@ -302,6 +372,74 @@ bool SipEngine::sendDtmf(const QString& digits) {
     pj_str_t digitsStorage;
     pj_str_t pjDigits = pjString(digitsUtf8, digitsStorage);
     return pjsua_call_dial_dtmf(m_callId, &pjDigits) == PJ_SUCCESS;
+}
+
+QVector<QPair<int, QString>> SipEngine::captureDevices() const {
+    QVector<QPair<int, QString>> result;
+    pjmedia_aud_dev_info devices[64];
+    unsigned count = 64;
+    if (pjsua_enum_aud_devs(devices, &count) != PJ_SUCCESS) {
+        return result;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        if (devices[i].input_count > 0) {
+            result.append({static_cast<int>(devices[i].id),
+                QString::fromUtf8(devices[i].name)});
+        }
+    }
+    return result;
+}
+
+QVector<QPair<int, QString>> SipEngine::playbackDevices() const {
+    QVector<QPair<int, QString>> result;
+    pjmedia_aud_dev_info devices[64];
+    unsigned count = 64;
+    if (pjsua_enum_aud_devs(devices, &count) != PJ_SUCCESS) {
+        return result;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        if (devices[i].output_count > 0) {
+            result.append({static_cast<int>(devices[i].id),
+                QString::fromUtf8(devices[i].name)});
+        }
+    }
+    return result;
+}
+
+bool SipEngine::setAudioDevices(int captureDevice, int playbackDevice) {
+    QMutexLocker locker(&m_mutex);
+    return m_started
+        && pjsua_set_snd_dev(captureDevice, playbackDevice) == PJ_SUCCESS;
+}
+
+bool SipEngine::setInputVolume(int volume) {
+    QMutexLocker locker(&m_mutex);
+    if (!m_started) {
+        return false;
+    }
+    const float level = qBound(0, volume, 100) / 100.0f;
+    return pjsua_conf_adjust_rx_level(0, level) == PJ_SUCCESS;
+}
+
+bool SipEngine::setOutputVolume(int volume) {
+    QMutexLocker locker(&m_mutex);
+    if (!m_started) {
+        return false;
+    }
+    const float level = qBound(0, volume, 100) / 100.0f;
+    pjsua_call_id calls[PJSUA_MAX_CALLS];
+    unsigned count = PJSUA_MAX_CALLS;
+    if (pjsua_enum_calls(calls, &count) != PJ_SUCCESS) {
+        return false;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        const pjsua_conf_port_id port =
+            pjsua_call_get_conf_port(calls[i]);
+        if (port != PJSUA_INVALID_ID) {
+            pjsua_conf_adjust_rx_level(port, level);
+        }
+    }
+    return true;
 }
 
 void SipEngine::answerCall() {
@@ -388,8 +526,10 @@ void SipEngine::handleIncomingCall(pjsua_acc_id accountId,
     }
     const QString remote = pjString(callInfo.remote_info);
     QMetaObject::invokeMethod(this, [this, accountId, callId, remote]() {
-        QMutexLocker locker(&m_mutex);
-        m_callId = callId;
+        {
+            QMutexLocker locker(&m_mutex);
+            m_callId = callId;
+        }
         emit incomingCall(accountId, remote);
     }, Qt::QueuedConnection);
 }
