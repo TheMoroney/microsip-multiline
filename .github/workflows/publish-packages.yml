@@ -123,3 +123,4 @@ jobs:
               throw "Could not verify package version for $name."
             }
             Write-Output "$($package.name) $env:PACKAGE_VERSION (private): $($package.html_url)"
+          }
