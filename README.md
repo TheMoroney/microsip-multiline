@@ -1,8 +1,10 @@
 # MicroSIP Multi-Line
 
-Private development repository for a Windows version of MicroSIP with multiple active SIP accounts. The prototype branch builds a new voice-only version from MicroSIP 3.23.7. The account menu selects the outbound line and shows registration status. The prototype uses its own portable configuration and disables the stock updater. Add accounts manually in the app. Background registration uses saved credentials, or a line previously activated in the same session. A local registrar test exercises simultaneous registration and outbound line selection without SIP credentials.
+This started as a Private development repository for a Windows version of MicroSIP with multiple active SIP accounts. The prototype branch builds a new voice-only version from MicroSIP 3.23.7. The account menu selects the outbound line and shows registration status. The prototype uses its own portable configuration and disables the stock updater. Add accounts manually in the app. Background registration uses saved credentials, or a line previously activated in the same session. A local registrar test exercises simultaneous registration and outbound line selection without SIP credentials.
 
 The repository vendors the official MicroSIP 3.23.7 source tree in `vendor/microsip`. The Windows workflow applies `patches/multiline.patch` to that source, uses a pinned PJSIP revision and pinned vcpkg dependency recipes, and attaches a Windows executable and checksum to the workflow run. It does not download or extract a MicroSIP source archive during the build. No SIP credentials or local MicroSIP settings belong in this repository or its build artifacts.
+
+It has evolved/devolved into a complete rewrite of MicroSIP now in QT so its universal on Windows Mac and Linux.  YES THIS IS VIBE CODED.
 
 MicroSIP source is distributed under the GNU GPL. See the upstream source for copyright and license notices.
 
