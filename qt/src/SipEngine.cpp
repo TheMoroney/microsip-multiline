@@ -14,7 +14,8 @@ QString pjString(const pj_str_t& value) {
 }
 
 pj_str_t pjString(const std::string& value, pj_str_t& storage) {
-    return *pj_str(&storage, const_cast<char*>(value.c_str()));
+    storage = pj_str(const_cast<char*>(value.c_str()));
+    return storage;
 }
 }
 
@@ -125,8 +126,10 @@ int SipEngine::registerAccount(const SipAccount& account) {
     config.id = pjString(id, idStorage);
     config.reg_uri = pjString(regUri, regUriStorage);
     config.cred_count = 1;
-    config.cred_info[0].realm = pj_str("*");
-    config.cred_info[0].scheme = pj_str("Digest");
+    static char realm[] = "*";
+    static char scheme[] = "Digest";
+    config.cred_info[0].realm = pj_str(realm);
+    config.cred_info[0].scheme = pj_str(scheme);
     config.cred_info[0].username = pjString(username, usernameStorage);
     config.cred_info[0].data_type = PJSIP_CRED_DATA_PLAIN_PASSWD;
     config.cred_info[0].data = pjString(password, passwordStorage);
@@ -210,9 +213,9 @@ void SipEngine::onRegistrationState(pjsua_acc_id accountId,
     }
 }
 
-void SipEngine::onCallState(pjsua_call_id callId, pjsua_call_info* info) {
+void SipEngine::onCallState(pjsua_call_id callId, pjsip_event* event) {
     if (s_instance) {
-        s_instance->handleCallState(callId, info);
+        s_instance->handleCallState(callId, event);
     }
 }
 
@@ -236,14 +239,19 @@ void SipEngine::handleRegistrationState(pjsua_acc_id accountId,
     }, Qt::QueuedConnection);
 }
 
-void SipEngine::handleCallState(pjsua_call_id callId, pjsua_call_info* info) {
-    const QString state = pjString(info->state_text);
-    const QString remote = pjString(info->remote_info);
+void SipEngine::handleCallState(pjsua_call_id callId, pjsip_event* event) {
+    Q_UNUSED(event);
+    pjsua_call_info callInfo;
+    if (pjsua_call_get_info(callId, &callInfo) != PJ_SUCCESS) {
+        return;
+    }
+    const QString state = pjString(callInfo.state_text);
+    const QString remote = pjString(callInfo.remote_info);
     QMetaObject::invokeMethod(this, [this, callId, state, remote]() {
         {
             QMutexLocker locker(&m_mutex);
             if (callId == m_callId
-                && state.compare("DISCONNCTD", Qt::CaseInsensitive) == 0) {
+                && state.compare("DISCONNECTED", Qt::CaseInsensitive) == 0) {
                 m_callId = PJSUA_INVALID_ID;
             }
         }

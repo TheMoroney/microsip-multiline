@@ -4,6 +4,7 @@
 
 #include <QApplication>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
@@ -60,6 +61,32 @@ MainWindow::MainWindow(QWidget* parent)
     auto* dialForm = new QFormLayout;
     m_dialNumber = new QLineEdit(right);
     dialForm->addRow("Number or SIP URI", m_dialNumber);
+
+    auto* dialpad = new QGridLayout;
+    const QStringList dialpadKeys = {
+        "1", "2", "3",
+        "4", "5", "6",
+        "7", "8", "9",
+        "*", "0", "#",
+    };
+    for (int i = 0; i < dialpadKeys.size(); ++i) {
+        auto* key = new QPushButton(dialpadKeys[i], right);
+        key->setMinimumHeight(42);
+        const QString keyText = dialpadKeys[i];
+        connect(key, &QPushButton::clicked, this, [this, keyText]() {
+            m_dialNumber->insert(keyText);
+            m_dialNumber->setFocus();
+        });
+        dialpad->addWidget(key, i / 3, i % 3);
+    }
+    auto* backspace = new QPushButton("Backspace", right);
+    backspace->setMinimumHeight(42);
+    connect(backspace, &QPushButton::clicked, this, [this]() {
+        m_dialNumber->backspace();
+        m_dialNumber->setFocus();
+    });
+    dialpad->addWidget(backspace, 4, 0, 1, 3);
+
     auto* callButtons = new QHBoxLayout;
     m_call = new QPushButton("Call", right);
     m_answer = new QPushButton("Answer", right);
@@ -68,6 +95,7 @@ MainWindow::MainWindow(QWidget* parent)
     callButtons->addWidget(m_answer);
     callButtons->addWidget(m_hangup);
     rightLayout->addLayout(dialForm);
+    rightLayout->addLayout(dialpad);
     rightLayout->addLayout(callButtons);
     rightLayout->addStretch();
 
@@ -228,11 +256,11 @@ void MainWindow::registerAllAccounts() {
             m_accountIds[i] = accountId;
         }
     }
+}
 
-    void MainWindow::unregisterAllAccounts() {
-        for (int accountId : m_accountIds) {
-            m_engine.unregisterAccount(accountId);
-        }
-        m_accountIds.clear();
+void MainWindow::unregisterAllAccounts() {
+    for (int accountId : m_accountIds) {
+        m_engine.unregisterAccount(accountId);
     }
+    m_accountIds.clear();
 }

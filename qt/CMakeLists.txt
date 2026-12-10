@@ -52,6 +52,7 @@ if(WIN32)
         "${PJSIP_ROOT}/pjlib/include"
         "${PJSIP_ROOT}/pjlib-util/include"
         "${PJSIP_ROOT}/pjnath/include"
+        "${PJSIP_ROOT}/pjmedia/include"
         "${PJSIP_ROOT}/pjsip/include"
         "${PJSIP_ROOT}/pjsip-apps/include"
         "${PJSIP_ROOT}/third_party/opus/include"

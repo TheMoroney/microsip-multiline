@@ -29,6 +29,7 @@ $vswhere = Join-Path $programFiles 'Microsoft Visual Studio\Installer\vswhere.ex
 if (!(Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio 2022 is required.' }
 $vs = Invoke-Checked $vswhere @('-latest', '-products', '*', '-version', '[17.0,18.0)', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath')
 if (!$vs) { throw 'Visual Studio 2022 with C++ is required.' }
+$env:VCINSTALLDIR = "$vs\"
 $msbuild = Join-Path $vs 'MSBuild\Current\Bin\MSBuild.exe'
 $sdk = Get-ChildItem -LiteralPath (Join-Path $programFiles 'Windows Kits\10\Include') -Directory |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'um\Windows.h') } |
@@ -115,6 +116,14 @@ $exe = Join-Path $qtBuild 'bin\Release\MicroSIPUniversal.exe'
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Qt build did not produce $exe." }
 Invoke-Checked $windeployqt @('--release', '--compiler-runtime', "--dir=$OutputDirectory", $exe)
 Copy-Item -LiteralPath $exe -Destination $OutputDirectory -Force
+$msvcRoot = Get-ChildItem -LiteralPath (Join-Path $vs 'VC\Tools\MSVC') -Directory |
+    Sort-Object Name -Descending | Select-Object -First 1
+if (!$msvcRoot) { throw 'Visual C++ runtime files were not found.' }
+$runtimeDirectory = Join-Path $msvcRoot.FullName 'bin\Hostx64\x64'
+$runtimeFiles = Get-ChildItem -LiteralPath $runtimeDirectory -File |
+    Where-Object Name -Match '^(msvcp140|vcruntime140).*\.dll$'
+if (!$runtimeFiles) { throw 'Visual C++ runtime DLLs were not found.' }
+Copy-Item -LiteralPath $runtimeFiles.FullName -Destination $OutputDirectory -Force
 $artifact = Join-Path $OutputDirectory 'MicroSIPUniversal.exe'
 $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  MicroSIPUniversal.exe" | Set-Content -LiteralPath (Join-Path $OutputDirectory 'SHA256SUMS.txt') -Encoding ascii

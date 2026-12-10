@@ -32,12 +32,12 @@ signals:
 
 private:
     static void onRegistrationState(pjsua_acc_id accountId, pjsua_reg_info* info);
-    static void onCallState(pjsua_call_id callId, pjsua_call_info* info);
+    static void onCallState(pjsua_call_id callId, pjsip_event* event);
     static void onIncomingCall(pjsua_acc_id accountId, pjsua_call_id callId,
         pjsip_rx_data* data);
 
     void handleRegistrationState(pjsua_acc_id accountId, pjsua_reg_info* info);
-    void handleCallState(pjsua_call_id callId, pjsua_call_info* info);
+    void handleCallState(pjsua_call_id callId, pjsip_event* event);
     void handleIncomingCall(pjsua_acc_id accountId, pjsua_call_id callId,
         pjsip_rx_data* data);
 
