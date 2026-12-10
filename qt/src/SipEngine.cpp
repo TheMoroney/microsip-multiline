@@ -1,0 +1,268 @@
+#include "SipEngine.h"
+
+#include <QMetaObject>
+
+#include <pjsua-lib/pjsua.h>
+
+#include <string>
+
+SipEngine* SipEngine::s_instance = nullptr;
+
+namespace {
+QString pjString(const pj_str_t& value) {
+    return QString::fromUtf8(value.ptr, static_cast<qsizetype>(value.slen));
+}
+
+pj_str_t pjString(const std::string& value, pj_str_t& storage) {
+    return *pj_str(&storage, const_cast<char*>(value.c_str()));
+}
+}
+
+SipEngine::SipEngine(QObject* parent)
+    : QObject(parent) {
+    s_instance = this;
+}
+
+SipEngine::~SipEngine() {
+    stop();
+    if (s_instance == this) {
+        s_instance = nullptr;
+    }
+}
+
+bool SipEngine::start() {
+    QMutexLocker locker(&m_mutex);
+    if (m_started) {
+        return true;
+    }
+
+    pj_status_t status = pjsua_create();
+    if (status != PJ_SUCCESS) {
+        emit errorOccurred("Unable to initialize PJSIP.");
+        return false;
+    }
+
+    pjsua_config uaConfig;
+    pjsua_media_config mediaConfig;
+    pjsua_config_default(&uaConfig);
+    pjsua_media_config_default(&mediaConfig);
+    uaConfig.cb.on_reg_state2 = &SipEngine::onRegistrationState;
+    uaConfig.cb.on_call_state = &SipEngine::onCallState;
+    uaConfig.cb.on_incoming_call = &SipEngine::onIncomingCall;
+    static char userAgent[] = "MicroSIP Universal/0.1";
+    uaConfig.user_agent = pj_str(userAgent);
+
+    status = pjsua_init(&uaConfig, nullptr, &mediaConfig);
+    if (status != PJ_SUCCESS) {
+        pjsua_destroy();
+        emit errorOccurred("Unable to initialize PJSIP audio and SIP.");
+        return false;
+    }
+
+    pjsua_transport_config transportConfig;
+    pjsua_transport_config_default(&transportConfig);
+    pjsua_transport_id transportId = PJSUA_INVALID_ID;
+    status = pjsua_transport_create(PJSIP_TRANSPORT_UDP, &transportConfig,
+        &transportId);
+    if (status != PJ_SUCCESS) {
+        pjsua_destroy();
+        emit errorOccurred("Unable to create the UDP SIP transport.");
+        return false;
+    }
+
+    status = pjsua_start();
+    if (status != PJ_SUCCESS) {
+        pjsua_destroy();
+        emit errorOccurred("Unable to start PJSIP.");
+        return false;
+    }
+
+    m_started = true;
+    return true;
+}
+
+void SipEngine::stop() {
+    QMutexLocker locker(&m_mutex);
+    if (!m_started) {
+        return;
+    }
+    pjsua_call_hangup_all();
+    pjsua_destroy();
+    m_started = false;
+    m_callId = PJSUA_INVALID_ID;
+    m_accounts.clear();
+}
+
+int SipEngine::registerAccount(const SipAccount& account) {
+    QMutexLocker locker(&m_mutex);
+    if (!m_started) {
+        emit errorOccurred("PJSIP is not running.");
+        return PJSUA_INVALID_ID;
+    }
+
+    pjsua_acc_config config;
+    pjsua_acc_config_default(&config);
+    config.reg_timeout = 300;
+    config.ka_interval = 15;
+    config.register_on_acc_add = PJ_TRUE;
+
+    const QString domain = account.domain.isEmpty()
+        ? account.server
+        : account.domain;
+    std::string id = "sip:" + account.username.toStdString()
+        + "@" + domain.toStdString();
+    std::string regUri = "sip:" + account.server.toStdString();
+    std::string username = account.username.toStdString();
+    std::string password = account.password.toStdString();
+    std::string proxy = account.proxy.toStdString();
+
+    pj_str_t idStorage;
+    pj_str_t regUriStorage;
+    pj_str_t usernameStorage;
+    pj_str_t passwordStorage;
+    pj_str_t proxyStorage;
+
+    config.id = pjString(id, idStorage);
+    config.reg_uri = pjString(regUri, regUriStorage);
+    config.cred_count = 1;
+    config.cred_info[0].realm = pj_str("*");
+    config.cred_info[0].scheme = pj_str("Digest");
+    config.cred_info[0].username = pjString(username, usernameStorage);
+    config.cred_info[0].data_type = PJSIP_CRED_DATA_PLAIN_PASSWD;
+    config.cred_info[0].data = pjString(password, passwordStorage);
+
+    if (!proxy.empty()) {
+        config.proxy_cnt = 1;
+        config.proxy[0] = pjString("sip:" + proxy, proxyStorage);
+    }
+
+    pjsua_acc_id accountId = PJSUA_INVALID_ID;
+    pj_status_t status = pjsua_acc_add(&config, PJ_TRUE, &accountId);
+    if (status != PJ_SUCCESS) {
+        emit errorOccurred("Unable to register the SIP account.");
+        return PJSUA_INVALID_ID;
+    }
+
+    m_accounts.insert(accountId, account);
+    return accountId;
+}
+
+void SipEngine::unregisterAccount(int accountId) {
+    QMutexLocker locker(&m_mutex);
+    if (accountId != PJSUA_INVALID_ID && pjsua_acc_is_valid(accountId)) {
+        pjsua_acc_del(accountId);
+    }
+    m_accounts.remove(accountId);
+}
+
+bool SipEngine::makeCall(int accountId, const QString& number) {
+    QMutexLocker locker(&m_mutex);
+    if (!m_started || !pjsua_acc_is_valid(accountId)) {
+        emit errorOccurred("Select a valid registered account.");
+        return false;
+    }
+
+    QString target = number;
+    if (!target.contains('@')) {
+        QString domain = m_accounts.value(accountId).domain;
+        if (domain.isEmpty()) {
+            domain = m_accounts.value(accountId).server;
+        }
+        target = "sip:" + target + "@" + domain;
+    }
+    else if (!target.startsWith("sip:", Qt::CaseInsensitive)) {
+        target = "sip:" + target;
+    }
+
+    std::string targetUtf8 = target.toStdString();
+    pj_str_t targetStorage;
+    pj_str_t targetUri = pjString(targetUtf8, targetStorage);
+    pjsua_call_id callId = PJSUA_INVALID_ID;
+    pj_status_t status = pjsua_call_make_call(accountId, &targetUri, 0,
+        nullptr, nullptr, &callId);
+    if (status != PJ_SUCCESS) {
+        emit errorOccurred("Unable to place the call.");
+        return false;
+    }
+
+    m_callId = callId;
+    return true;
+}
+
+void SipEngine::answerCall() {
+    QMutexLocker locker(&m_mutex);
+    if (m_callId != PJSUA_INVALID_ID) {
+        pjsua_call_answer(m_callId, 200, nullptr, nullptr);
+    }
+}
+
+void SipEngine::hangupCall() {
+    QMutexLocker locker(&m_mutex);
+    if (m_callId != PJSUA_INVALID_ID) {
+        pjsua_call_hangup(m_callId, 0, nullptr, nullptr);
+    }
+}
+
+void SipEngine::onRegistrationState(pjsua_acc_id accountId,
+    pjsua_reg_info* info) {
+    if (s_instance) {
+        s_instance->handleRegistrationState(accountId, info);
+    }
+}
+
+void SipEngine::onCallState(pjsua_call_id callId, pjsua_call_info* info) {
+    if (s_instance) {
+        s_instance->handleCallState(callId, info);
+    }
+}
+
+void SipEngine::onIncomingCall(pjsua_acc_id accountId, pjsua_call_id callId,
+    pjsip_rx_data* data) {
+    if (s_instance) {
+        s_instance->handleIncomingCall(accountId, callId, data);
+    }
+}
+
+void SipEngine::handleRegistrationState(pjsua_acc_id accountId,
+    pjsua_reg_info* info) {
+    pjsua_acc_info accountInfo;
+    if (pjsua_acc_get_info(accountId, &accountInfo) != PJ_SUCCESS) {
+        return;
+    }
+    const bool registered = accountInfo.status == 200;
+    const QString reason = pjString(accountInfo.status_text);
+    QMetaObject::invokeMethod(this, [this, accountId, registered, reason]() {
+        emit registrationChanged(accountId, registered, reason);
+    }, Qt::QueuedConnection);
+}
+
+void SipEngine::handleCallState(pjsua_call_id callId, pjsua_call_info* info) {
+    const QString state = pjString(info->state_text);
+    const QString remote = pjString(info->remote_info);
+    QMetaObject::invokeMethod(this, [this, callId, state, remote]() {
+        {
+            QMutexLocker locker(&m_mutex);
+            if (callId == m_callId
+                && state.compare("DISCONNCTD", Qt::CaseInsensitive) == 0) {
+                m_callId = PJSUA_INVALID_ID;
+            }
+        }
+        emit callStateChanged(state, remote);
+    }, Qt::QueuedConnection);
+}
+
+void SipEngine::handleIncomingCall(pjsua_acc_id accountId,
+    pjsua_call_id callId, pjsip_rx_data* data) {
+    Q_UNUSED(accountId);
+    Q_UNUSED(data);
+    pjsua_call_info callInfo;
+    if (pjsua_call_get_info(callId, &callInfo) != PJ_SUCCESS) {
+        return;
+    }
+    const QString remote = pjString(callInfo.remote_info);
+    QMetaObject::invokeMethod(this, [this, callId, remote]() {
+        QMutexLocker locker(&m_mutex);
+        m_callId = callId;
+        emit incomingCall(remote);
+    }, Qt::QueuedConnection);
+}

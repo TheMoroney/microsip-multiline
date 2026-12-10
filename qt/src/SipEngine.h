@@ -1,0 +1,49 @@
+#pragma once
+
+#include "Account.h"
+
+#include <QHash>
+#include <QMutex>
+#include <QObject>
+#include <QString>
+
+#include <pjsua-lib/pjsua.h>
+
+class SipEngine : public QObject {
+    Q_OBJECT
+
+public:
+    explicit SipEngine(QObject* parent = nullptr);
+    ~SipEngine() override;
+
+    bool start();
+    void stop();
+    int registerAccount(const SipAccount& account);
+    void unregisterAccount(int accountId);
+    bool makeCall(int accountId, const QString& number);
+    void answerCall();
+    void hangupCall();
+
+signals:
+    void registrationChanged(int accountId, bool registered, const QString& reason);
+    void callStateChanged(const QString& state, const QString& remote);
+    void incomingCall(const QString& remote);
+    void errorOccurred(const QString& message);
+
+private:
+    static void onRegistrationState(pjsua_acc_id accountId, pjsua_reg_info* info);
+    static void onCallState(pjsua_call_id callId, pjsua_call_info* info);
+    static void onIncomingCall(pjsua_acc_id accountId, pjsua_call_id callId,
+        pjsip_rx_data* data);
+
+    void handleRegistrationState(pjsua_acc_id accountId, pjsua_reg_info* info);
+    void handleCallState(pjsua_call_id callId, pjsua_call_info* info);
+    void handleIncomingCall(pjsua_acc_id accountId, pjsua_call_id callId,
+        pjsip_rx_data* data);
+
+    static SipEngine* s_instance;
+    bool m_started = false;
+    pjsua_call_id m_callId = PJSUA_INVALID_ID;
+    QHash<int, SipAccount> m_accounts;
+    QMutex m_mutex;
+};

@@ -11,13 +11,17 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE." }
 }
 
+$gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
+$gitExe = if ($gitCommand) { $gitCommand.Source } else { 'C:\Program Files\Git\cmd\git.exe' }
+if (!(Test-Path -LiteralPath $gitExe -PathType Leaf)) { throw 'Git is required.' }
+
 function Get-PinnedGitSource([string]$Url, [string]$Revision, [string]$Destination) {
     if (!(Test-Path -LiteralPath $Destination)) {
-        Invoke-Checked git @('init', $Destination)
-        Invoke-Checked git @('-C', $Destination, 'fetch', '--depth=1', $Url, $Revision)
-        Invoke-Checked git @('-C', $Destination, 'checkout', '--detach', 'FETCH_HEAD')
+        Invoke-Checked $gitExe @('init', $Destination)
+        Invoke-Checked $gitExe @('-C', $Destination, 'fetch', '--depth=1', $Url, $Revision)
+        Invoke-Checked $gitExe @('-C', $Destination, 'checkout', '--detach', 'FETCH_HEAD')
     }
-    $actual = Invoke-Checked git @('-C', $Destination, 'rev-parse', 'HEAD')
+    $actual = Invoke-Checked $gitExe @('-C', $Destination, 'rev-parse', 'HEAD')
     if ($actual -ne $Revision) { throw "Unexpected Git revision in $Destination." }
 }
 
@@ -38,26 +42,26 @@ $BuildRoot = (Resolve-Path -LiteralPath $BuildRoot).Path
 $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
 $pj = Join-Path $BuildRoot 'pjproject'
 $vcpkg = Join-Path $BuildRoot 'vcpkg'
-$source = Join-Path $pj 'MicroSIP-3.23.7-src'
-$archive = Join-Path $BuildRoot 'MicroSIP-3.23.7-src.7z'
+$source = (Resolve-Path (Join-Path $PSScriptRoot '..\vendor\microsip')).Path
 $dependencies = Join-Path $vcpkg 'installed\x86-windows-static'
+if (!(Test-Path -LiteralPath (Join-Path $source 'microsip.vcxproj') -PathType Leaf)) {
+    throw 'Vendored MicroSIP source is missing or incomplete.'
+}
 
 Write-Host 'Verifying upstream MicroSIP source'
-if (!(Test-Path -LiteralPath $archive)) {
-    Invoke-Checked curl.exe @('--fail', '--location', '--retry', '3', '--output', $archive, 'https://www.microsip.org/download/MicroSIP-3.23.7-src.7z')
-}
-if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '3347FEDD5E8D88D77689FE5C35CB5F45A76169320A6768D4A835B3A1A837D17A') {
-    throw 'MicroSIP source SHA-256 does not match the reviewed archive.'
-}
 Get-PinnedGitSource 'https://github.com/pjsip/pjproject.git' '90430876c76170353b501b1e28e22a2038ec9159' $pj
-$sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
-if (!(Test-Path -LiteralPath $sevenZip)) { throw '7-Zip is required to extract the MicroSIP source.' }
-Invoke-Checked $sevenZip @('x', '-y', "-o$pj", $archive)
 $artifactName = 'MicroSIP-3.23.7-voice-baseline'
 if ($MultiLine) {
     $patch = (Resolve-Path (Join-Path $PSScriptRoot '..\patches\multiline.patch')).Path
-    Invoke-Checked git @('-C', $pj, 'apply', '--ignore-space-change', '--directory=MicroSIP-3.23.7-src', '--check', $patch)
-    Invoke-Checked git @('-C', $pj, 'apply', '--ignore-space-change', '--directory=MicroSIP-3.23.7-src', $patch)
+    $repository = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    & $gitExe @('-C', $repository, 'apply', '--ignore-space-change', '--directory=vendor/microsip', '--check', $patch)
+    if ($LASTEXITCODE -eq 0) {
+        Invoke-Checked $gitExe @('-C', $repository, 'apply', '--ignore-space-change', '--directory=vendor/microsip', $patch)
+    }
+    else {
+        & $gitExe @('-C', $repository, 'apply', '--ignore-space-change', '--directory=vendor/microsip', '--reverse', '--check', $patch)
+        if ($LASTEXITCODE -ne 0) { throw 'Vendored MicroSIP source is neither clean nor already patched.' }
+    }
     $artifactName = 'MicroSIP-MultiLine'
 }
 Get-PinnedGitSource 'https://github.com/microsoft/vcpkg.git' '2750401336fb7c95f6619657a46a7e798661341c' $vcpkg
