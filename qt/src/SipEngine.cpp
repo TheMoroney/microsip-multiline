@@ -5,6 +5,7 @@
 
 #include <pjsua-lib/pjsua.h>
 
+#include <cstdlib>
 #include <string>
 
 SipEngine* SipEngine::s_instance = nullptr;
@@ -63,14 +64,17 @@ bool SipEngine::start() {
 
     pjsua_transport_config transportConfig;
     pjsua_transport_config_default(&transportConfig);
-    pjsua_transport_id transportId = PJSUA_INVALID_ID;
     status = pjsua_transport_create(PJSIP_TRANSPORT_UDP, &transportConfig,
-        &transportId);
+        &m_udpTransportId);
     if (status != PJ_SUCCESS) {
         pjsua_destroy();
         emit errorOccurred("Unable to create the UDP SIP transport.");
         return false;
     }
+    pjsua_transport_create(PJSIP_TRANSPORT_TCP, &transportConfig,
+        &m_tcpTransportId);
+    pjsua_transport_create(PJSIP_TRANSPORT_TLS, &transportConfig,
+        &m_tlsTransportId);
 
     status = pjsua_start();
     if (status != PJ_SUCCESS) {
@@ -96,6 +100,9 @@ void SipEngine::stop() {
     pjsua_destroy();
     m_started = false;
     m_callId = PJSUA_INVALID_ID;
+    m_udpTransportId = PJSUA_INVALID_ID;
+    m_tcpTransportId = PJSUA_INVALID_ID;
+    m_tlsTransportId = PJSUA_INVALID_ID;
     m_accounts.clear();
 }
 
@@ -108,25 +115,97 @@ int SipEngine::registerAccount(const SipAccount& account) {
 
     pjsua_acc_config config;
     pjsua_acc_config_default(&config);
-    config.reg_timeout = 300;
-    config.ka_interval = 15;
+    config.reg_timeout = account.registerRefresh > 0
+        ? account.registerRefresh
+        : 300;
+    config.ka_interval = account.keepAlive;
     config.register_on_acc_add = PJ_TRUE;
+    config.publish_enabled = account.publish ? PJ_TRUE : PJ_FALSE;
+    config.ice_cfg_use = PJSUA_ICE_CONFIG_USE_CUSTOM;
+    config.ice_cfg.enable_ice = account.ice ? PJ_TRUE : PJ_FALSE;
+    config.allow_via_rewrite =
+        account.allowRewrite ? PJ_TRUE : PJ_FALSE;
+    config.allow_sdp_nat_rewrite = config.allow_via_rewrite;
+    config.allow_contact_rewrite =
+        account.allowRewrite ? 2 : PJ_FALSE;
+    config.contact_rewrite_method =
+        PJSUA_CONTACT_REWRITE_ALWAYS_UPDATE
+        | PJSUA_CONTACT_REWRITE_UNREGISTER;
+    config.use_timer = account.disableSessionTimer
+        ? PJSUA_SIP_TIMER_INACTIVE
+        : PJSUA_SIP_TIMER_OPTIONAL;
+
+    if (account.srtp == "optional") {
+        config.use_srtp = PJMEDIA_SRTP_OPTIONAL;
+    }
+    else if (account.srtp == "mandatory") {
+        config.use_srtp = PJMEDIA_SRTP_MANDATORY;
+    }
+    else if (account.srtp == "dtls-sdes") {
+        config.use_srtp = PJMEDIA_SRTP_MANDATORY;
+        config.enable_rtcp_mux = PJ_TRUE;
+        config.srtp_opt.keying_count = 2;
+        config.srtp_opt.keying[0] = PJMEDIA_SRTP_KEYING_DTLS_SRTP;
+        config.srtp_opt.keying[1] = PJMEDIA_SRTP_KEYING_SDES;
+    }
+    else if (account.srtp == "dtls") {
+        config.use_srtp = PJMEDIA_SRTP_MANDATORY;
+        config.enable_rtcp_mux = PJ_TRUE;
+        config.srtp_opt.keying_count = 1;
+        config.srtp_opt.keying[0] = PJMEDIA_SRTP_KEYING_DTLS_SRTP;
+    }
+    else {
+        config.use_srtp = PJMEDIA_SRTP_DISABLED;
+    }
+
+    if (account.transport == "tcp"
+        && m_tcpTransportId != PJSUA_INVALID_ID) {
+        config.transport_id = m_tcpTransportId;
+    }
+    else if (account.transport == "tls"
+        && m_tlsTransportId != PJSUA_INVALID_ID) {
+        config.transport_id = m_tlsTransportId;
+    }
+    else if (account.transport == "udp"
+        && m_udpTransportId != PJSUA_INVALID_ID) {
+        config.transport_id = m_udpTransportId;
+    }
 
     const QString domain = account.domain.isEmpty()
         ? account.server
         : account.domain;
-    std::string id = "sip:" + account.username.toStdString()
-        + "@" + domain.toStdString();
-    std::string regUri = "sip:" + account.server.toStdString();
-    std::string username = account.username.toStdString();
+    std::string id;
+    if (!account.displayName.isEmpty()) {
+        id = "\"" + account.displayName.toStdString() + "\" <sip:";
+    }
+    else {
+        id = "sip:";
+    }
+    id += account.username.toStdString() + "@" + domain.toStdString();
+    if (!account.displayName.isEmpty()) {
+        id += ">";
+    }
+
+    QString server = account.server;
+    if (!server.startsWith("sip:", Qt::CaseInsensitive)) {
+        server = "sip:" + server;
+    }
+    std::string regUri = server.toStdString();
+    std::string username = account.authID.isEmpty()
+        ? account.username.toStdString()
+        : account.authID.toStdString();
     std::string password = account.password.toStdString();
+    std::string digest = account.digest.toStdString();
     std::string proxy = account.proxy.toStdString();
+    std::string publicAddr = account.publicAddr.toStdString();
 
     pj_str_t idStorage;
     pj_str_t regUriStorage;
     pj_str_t usernameStorage;
     pj_str_t passwordStorage;
+    pj_str_t digestStorage;
     pj_str_t proxyStorage;
+    pj_str_t publicAddrStorage;
 
     config.id = pjString(id, idStorage);
     config.reg_uri = pjString(regUri, regUriStorage);
@@ -136,12 +215,28 @@ int SipEngine::registerAccount(const SipAccount& account) {
     config.cred_info[0].realm = pj_str(realm);
     config.cred_info[0].scheme = pj_str(scheme);
     config.cred_info[0].username = pjString(username, usernameStorage);
-    config.cred_info[0].data_type = PJSIP_CRED_DATA_PLAIN_PASSWD;
-    config.cred_info[0].data = pjString(password, passwordStorage);
+    if (!digest.empty()) {
+        config.cred_info[0].data_type = PJSIP_CRED_DATA_DIGEST;
+        config.cred_info[0].data = pjString(digest, digestStorage);
+    }
+    else {
+        config.cred_info[0].data_type = PJSIP_CRED_DATA_PLAIN_PASSWD;
+        config.cred_info[0].data = pjString(password, passwordStorage);
+    }
 
     if (!proxy.empty()) {
+        QString proxyText = account.proxy;
+        if (account.port > 0 && !proxyText.contains(':')) {
+            proxyText += ":" + QString::number(account.port);
+        }
         config.proxy_cnt = 1;
-        config.proxy[0] = pjString("sip:" + proxy, proxyStorage);
+        config.proxy[0] = pjString(
+            "sip:" + proxyText.toStdString(), proxyStorage);
+    }
+
+    if (!publicAddr.empty()) {
+        config.rtp_cfg.public_addr =
+            pjString(publicAddr, publicAddrStorage);
     }
 
     pjsua_acc_id accountId = PJSUA_INVALID_ID;
@@ -264,6 +359,10 @@ void SipEngine::handleCallState(pjsua_call_id callId, pjsip_event* event) {
     }
     const QString state = pjString(callInfo.state_text);
     const QString remote = pjString(callInfo.remote_info);
+    if (qEnvironmentVariableIsSet("MICROSIP_TEST_AUTOANSWER")
+        && state.compare("DISCONNECTED", Qt::CaseInsensitive) == 0) {
+        std::exit(0);
+    }
     QMetaObject::invokeMethod(this, [this, callId, state, remote]() {
         {
             QMutexLocker locker(&m_mutex);

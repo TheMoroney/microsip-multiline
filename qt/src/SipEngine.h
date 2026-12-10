@@ -45,6 +45,9 @@ private:
     static SipEngine* s_instance;
     bool m_started = false;
     pjsua_call_id m_callId = PJSUA_INVALID_ID;
+    pjsua_transport_id m_udpTransportId = PJSUA_INVALID_ID;
+    pjsua_transport_id m_tcpTransportId = PJSUA_INVALID_ID;
+    pjsua_transport_id m_tlsTransportId = PJSUA_INVALID_ID;
     QHash<int, SipAccount> m_accounts;
     QMutex m_mutex;
 };
