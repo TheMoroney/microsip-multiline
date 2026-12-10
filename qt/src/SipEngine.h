@@ -21,13 +21,14 @@ public:
     int registerAccount(const SipAccount& account);
     void unregisterAccount(int accountId);
     bool makeCall(int accountId, const QString& number);
+    bool sendDtmf(const QString& digits);
     void answerCall();
     void hangupCall();
 
 signals:
     void registrationChanged(int accountId, bool registered, const QString& reason);
     void callStateChanged(const QString& state, const QString& remote);
-    void incomingCall(const QString& remote);
+    void incomingCall(int accountId, const QString& remote);
     void errorOccurred(const QString& message);
 
 private:

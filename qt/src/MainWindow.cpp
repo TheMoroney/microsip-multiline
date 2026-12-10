@@ -74,7 +74,12 @@ MainWindow::MainWindow(QWidget* parent)
         key->setMinimumHeight(42);
         const QString keyText = dialpadKeys[i];
         connect(key, &QPushButton::clicked, this, [this, keyText]() {
-            m_dialNumber->insert(keyText);
+            if (m_callActive) {
+                m_engine.sendDtmf(keyText);
+            }
+            else {
+                m_dialNumber->insert(keyText);
+            }
             m_dialNumber->setFocus();
         });
         dialpad->addWidget(key, i / 3, i % 3);
@@ -144,12 +149,18 @@ MainWindow::MainWindow(QWidget* parent)
         });
     connect(&m_engine, &SipEngine::callStateChanged, this,
         [this](const QString& state, const QString& remote) {
+            m_callActive = state.compare("DISCONNECTED", Qt::CaseInsensitive) != 0;
             statusBar()->showMessage(state + " - " + remote);
         });
     connect(&m_engine, &SipEngine::incomingCall, this,
-        [this](const QString& remote) {
+        [this](int accountId, const QString& remote) {
+            m_callActive = true;
+            const int accountIndex = m_accountIds.key(accountId, -1);
+            const QString accountLabel = accountIndex >= 0
+                ? m_accounts[accountIndex].label
+                : "unknown account";
             const auto answer = QMessageBox::question(this, "Incoming call",
-                "Answer call from " + remote + "?",
+                "Answer call from " + remote + " on " + accountLabel + "?",
                 QMessageBox::Yes | QMessageBox::No);
             if (answer == QMessageBox::Yes) {
                 m_engine.answerCall();

@@ -28,6 +28,7 @@ private:
     SipEngine m_engine;
     QVector<SipAccount> m_accounts;
     QHash<int, int> m_accountIds;
+    bool m_callActive = false;
 
     QListWidget* m_accountList = nullptr;
     QLineEdit* m_label = nullptr;

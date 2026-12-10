@@ -1,6 +1,7 @@
 #include "SipEngine.h"
 
 #include <QMetaObject>
+#include <QtGlobal>
 
 #include <pjsua-lib/pjsua.h>
 
@@ -76,6 +77,10 @@ bool SipEngine::start() {
         pjsua_destroy();
         emit errorOccurred("Unable to start PJSIP.");
         return false;
+    }
+
+    if (qEnvironmentVariableIsSet("MICROSIP_TEST_NULL_AUDIO")) {
+        pjsua_set_null_snd_dev();
     }
 
     m_started = true;
@@ -192,6 +197,18 @@ bool SipEngine::makeCall(int accountId, const QString& number) {
     return true;
 }
 
+bool SipEngine::sendDtmf(const QString& digits) {
+    QMutexLocker locker(&m_mutex);
+    if (!m_started || m_callId == PJSUA_INVALID_ID) {
+        return false;
+    }
+
+    std::string digitsUtf8 = digits.toStdString();
+    pj_str_t digitsStorage;
+    pj_str_t pjDigits = pjString(digitsUtf8, digitsStorage);
+    return pjsua_call_dial_dtmf(m_callId, &pjDigits) == PJ_SUCCESS;
+}
+
 void SipEngine::answerCall() {
     QMutexLocker locker(&m_mutex);
     if (m_callId != PJSUA_INVALID_ID) {
@@ -267,10 +284,13 @@ void SipEngine::handleIncomingCall(pjsua_acc_id accountId,
     if (pjsua_call_get_info(callId, &callInfo) != PJ_SUCCESS) {
         return;
     }
+    if (qEnvironmentVariableIsSet("MICROSIP_TEST_AUTOANSWER")) {
+        pjsua_call_answer(callId, 200, nullptr, nullptr);
+    }
     const QString remote = pjString(callInfo.remote_info);
-    QMetaObject::invokeMethod(this, [this, callId, remote]() {
+    QMetaObject::invokeMethod(this, [this, accountId, callId, remote]() {
         QMutexLocker locker(&m_mutex);
         m_callId = callId;
-        emit incomingCall(remote);
+        emit incomingCall(accountId, remote);
     }, Qt::QueuedConnection);
 }
